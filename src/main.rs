@@ -201,6 +201,23 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }));
     }
 
+    if let Some(key) = text.strip_prefix("!job memory history ") {
+        if !has_permission(ready, "provider.continue")
+            || !has_permission(ready, "jobs.execute")
+            || !has_permission(ready, "memory.read")
+        {
+            return Err("Chat2Hand memory read permissions are unavailable".to_string());
+        }
+        let key = key.trim();
+        if key.is_empty() {
+            return Ok(json!({"suppress":false}));
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"memory","operation":"history","key":key}
+        }));
+    }
+
     if let Some(command) = text.strip_prefix("!job shell ") {
         if !has_permission(ready, "provider.continue")
             || !has_permission(ready, "jobs.execute")
@@ -461,6 +478,29 @@ mod tests {
     fn empty_memory_search_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"!job memory search    "}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+    }
+
+    #[test]
+    fn memory_history_command_is_parsed() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory history preferences.shell"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "memory");
+        assert_eq!(result["jobRequest"]["operation"], "history");
+        assert_eq!(result["jobRequest"]["key"], "preferences.shell");
+    }
+
+    #[test]
+    fn empty_memory_history_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory history    "}),
             &ready(),
         )
         .unwrap();
