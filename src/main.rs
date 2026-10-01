@@ -163,7 +163,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         return Ok(json!({
             "suppress":true,
-            "jobRequest":{"kind":"memory","action":"save","key":key,"value":value}
+            "jobRequest":{"kind":"memory","operation":"save","key":key,"value":value}
         }));
     }
 
@@ -180,7 +180,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         return Ok(json!({
             "suppress":true,
-            "jobRequest":{"kind":"memory","action":"get","key":key}
+            "jobRequest":{"kind":"memory","operation":"get","key":key}
         }));
     }
 
@@ -358,7 +358,7 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], true);
         assert_eq!(result["jobRequest"]["kind"], "memory");
-        assert_eq!(result["jobRequest"]["action"], "save");
+        assert_eq!(result["jobRequest"]["operation"], "save");
         assert_eq!(result["jobRequest"]["key"], "preferences.shell");
         assert_eq!(result["jobRequest"]["value"], "PowerShell");
     }
@@ -381,7 +381,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["suppress"], true);
-        assert_eq!(result["jobRequest"]["action"], "get");
+        assert_eq!(result["jobRequest"]["operation"], "get");
         assert_eq!(result["jobRequest"]["key"], "preferences.shell");
     }
 
