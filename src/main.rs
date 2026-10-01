@@ -129,13 +129,13 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         .unwrap_or("")
         .trim();
 
-    let job_kind = match text {
-        "!job date" => Some("date"),
-        "!job time" => Some("time"),
+    let simple_job = match text {
+        "!job date" => Some(json!({"kind":"date"})),
+        "!job time" => Some(json!({"kind":"time"})),
         _ => None,
     };
 
-    if let Some(kind) = job_kind {
+    if let Some(job_request) = simple_job {
         if !has_permission(ready, "provider.continue") {
             return Err("Chat2Hand requires provider.continue".to_string());
         }
@@ -144,7 +144,43 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         return Ok(json!({
             "suppress":true,
-            "jobRequest":{"kind":kind}
+            "jobRequest":job_request
+        }));
+    }
+
+    if let Some(rest) = text.strip_prefix("!job memory save ") {
+        if !has_permission(ready, "provider.continue")
+            || !has_permission(ready, "jobs.execute")
+            || !has_permission(ready, "memory.write")
+        {
+            return Err("Chat2Hand memory save permissions are unavailable".to_string());
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let key = parts.next().unwrap_or("").trim();
+        let value = parts.next().unwrap_or("").trim();
+        if key.is_empty() || value.is_empty() {
+            return Ok(json!({"suppress":false}));
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"memory","action":"save","key":key,"value":value}
+        }));
+    }
+
+    if let Some(key) = text.strip_prefix("!job memory get ") {
+        if !has_permission(ready, "provider.continue")
+            || !has_permission(ready, "jobs.execute")
+            || !has_permission(ready, "memory.read")
+        {
+            return Err("Chat2Hand memory read permissions are unavailable".to_string());
+        }
+        let key = key.trim();
+        if key.is_empty() {
+            return Ok(json!({"suppress":false}));
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"memory","action":"get","key":key}
         }));
     }
 
@@ -235,6 +271,8 @@ mod tests {
                 "responses.intercept".to_string(),
                 "provider.continue".to_string(),
                 "jobs.execute".to_string(),
+                "memory.read".to_string(),
+                "memory.write".to_string(),
             ],
         }
     }
@@ -309,5 +347,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["suppress"], false);
+    }
+
+    #[test]
+    fn memory_save_command_is_parsed() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory save preferences.shell PowerShell"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "memory");
+        assert_eq!(result["jobRequest"]["action"], "save");
+        assert_eq!(result["jobRequest"]["key"], "preferences.shell");
+        assert_eq!(result["jobRequest"]["value"], "PowerShell");
+    }
+
+    #[test]
+    fn memory_save_preserves_spaces_in_value() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory save project.note Use exact release artifacts only"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["jobRequest"]["value"], "Use exact release artifacts only");
+    }
+
+    #[test]
+    fn memory_get_command_is_parsed() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory get preferences.shell"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["action"], "get");
+        assert_eq!(result["jobRequest"]["key"], "preferences.shell");
+    }
+
+    #[test]
+    fn malformed_memory_commands_are_not_intercepted() {
+        let save = before_response_commit(
+            &json!({"text":"!job memory save only-a-key"}),
+            &ready(),
+        )
+        .unwrap();
+        let get = before_response_commit(
+            &json!({"text":"!job memory get   "}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(save["suppress"], false);
+        assert_eq!(get["suppress"], false);
     }
 }
