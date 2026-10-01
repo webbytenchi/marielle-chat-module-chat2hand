@@ -548,4 +548,13 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], false);
     }
+
+    #[test]
+    fn bootstrap_requires_shell_side_effect_verification() {
+        let raw = include_str!("../bootstrap.md");
+        assert!(raw.contains("verify the requested result directly"));
+        assert!(raw.contains("verify the expected path exists"));
+        assert!(raw.contains("Do not HTML-encode quotes"));
+        assert!(raw.contains("one or two reasonable corrective attempts"));
+    }
 }
