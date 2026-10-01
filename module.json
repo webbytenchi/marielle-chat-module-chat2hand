@@ -10,7 +10,9 @@
     "messages.transform",
     "responses.intercept",
     "provider.continue",
-    "jobs.execute"
+    "jobs.execute",
+    "memory.read",
+    "memory.write"
   ],
   "runtime": {
     "kind": "executable",
