@@ -13,6 +13,7 @@ Tool invocation rules:
 
 Available in this validation build:
 - !job date — retrieve the local machine date through the Marielle Module Host.
+- !job time — retrieve the local machine time through the Marielle Module Host.
 
 Other Chat2Hand capabilities, including persistent memory, shell, time, and network access, will only be available once their commands are enabled by the installed module version.
 
