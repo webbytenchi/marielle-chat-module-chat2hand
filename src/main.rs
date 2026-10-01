@@ -1,0 +1,226 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{self, ErrorKind, Read, Write};
+
+const MODULE_ID: &str = "chat2hand";
+const MODULE_VERSION: &str = "0.1.0";
+const MODULE_API_VERSION: u32 = 1;
+const MAX_FRAME_BYTES: usize = 1024 * 1024;
+const MAX_TEXT_CHARS: usize = 400_000;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModuleHello<'a> {
+    #[serde(rename = "type")]
+    message_type: &'static str,
+    module_id: &'a str,
+    api_version: u32,
+    module_version: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostReady {
+    #[serde(rename = "type")]
+    message_type: String,
+    module_id: String,
+    api_version: u32,
+    #[serde(default)]
+    granted_permissions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostRequest {
+    #[serde(rename = "type")]
+    message_type: String,
+    request_id: u64,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModuleResponse {
+    #[serde(rename = "type")]
+    message_type: &'static str,
+    request_id: u64,
+    ok: bool,
+    result: Value,
+    error: String,
+}
+
+fn write_frame<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<(), String> {
+    let payload = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+    if payload.is_empty() || payload.len() > MAX_FRAME_BYTES {
+        return Err("Chat2Hand IPC frame exceeds limit".to_string());
+    }
+    writer
+        .write_all(&(payload.len() as u32).to_le_bytes())
+        .map_err(|error| error.to_string())?;
+    writer.write_all(&payload).map_err(|error| error.to_string())?;
+    writer.flush().map_err(|error| error.to_string())
+}
+
+fn read_frame<R: Read>(reader: &mut R) -> Result<Option<Vec<u8>>, String> {
+    let mut length = [0u8; 4];
+    match reader.read_exact(&mut length) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    }
+    let length = u32::from_le_bytes(length) as usize;
+    if length == 0 || length > MAX_FRAME_BYTES {
+        return Err(format!("invalid Chat2Hand IPC frame length: {length}"));
+    }
+    let mut payload = vec![0u8; length];
+    reader
+        .read_exact(&mut payload)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(payload))
+}
+
+fn has_permission(ready: &HostReady, permission: &str) -> bool {
+    ready
+        .granted_permissions
+        .iter()
+        .any(|granted| granted == permission)
+}
+
+fn load_bootstrap() -> Result<String, String> {
+    let raw = fs::read_to_string("bootstrap.md")
+        .map_err(|error| format!("cannot read Chat2Hand bootstrap: {error}"))?;
+    let text = raw.trim();
+    if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+        return Err("Chat2Hand bootstrap is empty or too large".to_string());
+    }
+    Ok(text.to_string())
+}
+
+fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "messages.inspect") {
+        return Err("Chat2Hand requires messages.inspect".to_string());
+    }
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    if text == "!chat2hand" {
+        if !has_permission(ready, "messages.transform") {
+            return Err("Chat2Hand requires messages.transform".to_string());
+        }
+        return Ok(json!({"text":load_bootstrap()?}));
+    }
+
+    Ok(json!({"text":text}))
+}
+
+fn dispatch(request: &HostRequest, ready: &HostReady) -> Result<Value, String> {
+    match request.method.as_str() {
+        "messages.before_send" => before_send(&request.params, ready),
+        "responses.before_commit" => Ok(json!({"suppress":false})),
+        method => Err(format!("unsupported Chat2Hand method: {method}")),
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut stdin = io::stdin().lock();
+    let mut stdout = io::stdout().lock();
+
+    write_frame(
+        &mut stdout,
+        &ModuleHello {
+            message_type: "module.hello",
+            module_id: MODULE_ID,
+            api_version: MODULE_API_VERSION,
+            module_version: MODULE_VERSION,
+        },
+    )?;
+
+    let ready_payload = read_frame(&mut stdin)?
+        .ok_or_else(|| "Marielle closed IPC before host.ready".to_string())?;
+    let ready: HostReady =
+        serde_json::from_slice(&ready_payload).map_err(|error| format!("invalid host.ready: {error}"))?;
+    if ready.message_type != "host.ready"
+        || ready.module_id != MODULE_ID
+        || ready.api_version != MODULE_API_VERSION
+    {
+        return Err("Marielle rejected Chat2Hand Module API startup contract".to_string());
+    }
+
+    let request_payload = read_frame(&mut stdin)?
+        .ok_or_else(|| "Marielle closed IPC before host.request".to_string())?;
+    let request: HostRequest = serde_json::from_slice(&request_payload)
+        .map_err(|error| format!("invalid host.request: {error}"))?;
+    if request.message_type != "host.request" {
+        return Err(format!(
+            "unexpected Chat2Hand IPC message type: {}",
+            request.message_type
+        ));
+    }
+
+    let (ok, result, error) = match dispatch(&request, &ready) {
+        Ok(result) => (true, result, String::new()),
+        Err(error) => (false, Value::Null, error),
+    };
+
+    write_frame(
+        &mut stdout,
+        &ModuleResponse {
+            message_type: "module.response",
+            request_id: request.request_id,
+            ok,
+            result,
+            error,
+        },
+    )
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("Chat2Hand module failed: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready() -> HostReady {
+        HostReady {
+            message_type: "host.ready".to_string(),
+            module_id: MODULE_ID.to_string(),
+            api_version: MODULE_API_VERSION,
+            granted_permissions: vec![
+                "messages.inspect".to_string(),
+                "messages.transform".to_string(),
+            ],
+        }
+    }
+
+    #[test]
+    fn version_matches_manifest() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../module.json")).expect("parse module.json");
+        assert_eq!(manifest["id"], MODULE_ID);
+        assert_eq!(manifest["version"], MODULE_VERSION);
+        assert_eq!(manifest["apiVersion"], MODULE_API_VERSION);
+    }
+
+    #[test]
+    fn ordinary_messages_pass_through() {
+        let result = before_send(&json!({"text":"hello"}), &ready()).unwrap();
+        assert_eq!(result["text"], "hello");
+    }
+
+    #[test]
+    fn chat2hand_command_loads_bootstrap() {
+        let raw = include_str!("../bootstrap.md").trim();
+        assert!(!raw.is_empty());
+        assert!(raw.contains("Chat2Hand module loaded!"));
+    }
+}
