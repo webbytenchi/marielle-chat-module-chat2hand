@@ -184,6 +184,23 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }));
     }
 
+    if let Some(query) = text.strip_prefix("!job memory search ") {
+        if !has_permission(ready, "provider.continue")
+            || !has_permission(ready, "jobs.execute")
+            || !has_permission(ready, "memory.read")
+        {
+            return Err("Chat2Hand memory read permissions are unavailable".to_string());
+        }
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(json!({"suppress":false}));
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"memory","operation":"search","query":query}
+        }));
+    }
+
     Ok(json!({"suppress":false}))
 }
 
@@ -399,5 +416,38 @@ mod tests {
         .unwrap();
         assert_eq!(save["suppress"], false);
         assert_eq!(get["suppress"], false);
+    }
+
+    #[test]
+    fn memory_search_command_is_parsed() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory search preferred shell"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "memory");
+        assert_eq!(result["jobRequest"]["operation"], "search");
+        assert_eq!(result["jobRequest"]["query"], "preferred shell");
+    }
+
+    #[test]
+    fn memory_search_preserves_query_spaces() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory search RemoteHand release process"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["jobRequest"]["query"], "RemoteHand release process");
+    }
+
+    #[test]
+    fn empty_memory_search_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"!job memory search    "}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
     }
 }
