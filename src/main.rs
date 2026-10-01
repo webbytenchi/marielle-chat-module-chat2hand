@@ -118,10 +118,38 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
     Ok(json!({"text":text}))
 }
 
+fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "responses.intercept") {
+        return Err("Chat2Hand requires responses.intercept".to_string());
+    }
+
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+
+    if text == "!job date" {
+        if !has_permission(ready, "provider.continue") {
+            return Err("Chat2Hand requires provider.continue".to_string());
+        }
+        if !has_permission(ready, "jobs.execute") {
+            return Err("Chat2Hand requires jobs.execute".to_string());
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"date"}
+        }));
+    }
+
+    Ok(json!({"suppress":false}))
+}
+
+
 fn dispatch(request: &HostRequest, ready: &HostReady) -> Result<Value, String> {
     match request.method.as_str() {
         "messages.before_send" => before_send(&request.params, ready),
-        "responses.before_commit" => Ok(json!({"suppress":false})),
+        "responses.before_commit" => before_response_commit(&request.params, ready),
         method => Err(format!("unsupported Chat2Hand method: {method}")),
     }
 }
@@ -198,6 +226,9 @@ mod tests {
             granted_permissions: vec![
                 "messages.inspect".to_string(),
                 "messages.transform".to_string(),
+                "responses.intercept".to_string(),
+                "provider.continue".to_string(),
+                "jobs.execute".to_string(),
             ],
         }
     }
@@ -230,5 +261,30 @@ mod tests {
         let text = result["text"].as_str().unwrap();
         assert_ne!(text, "!chat2hand");
         assert!(text.contains("Chat2Hand module loaded!"));
+    }
+
+    #[test]
+    fn exact_date_command_is_intercepted() {
+        let result = before_response_commit(&json!({"text":"!job date"}), &ready()).unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "date");
+    }
+
+    #[test]
+    fn date_command_with_surrounding_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"I will use !job date to check."}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+    }
+
+    #[test]
+    fn date_command_allows_outer_whitespace_only() {
+        let result =
+            before_response_commit(&json!({"text":"\n  !job date  \r\n"}), &ready()).unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "date");
     }
 }
