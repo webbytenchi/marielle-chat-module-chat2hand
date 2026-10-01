@@ -466,4 +466,46 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], false);
     }
+
+    #[test]
+    fn shell_command_is_parsed() {
+        let result = before_response_commit(
+            &json!({"text":"!job shell hostname"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "shell");
+        assert_eq!(result["jobRequest"]["command"], "hostname");
+    }
+
+    #[test]
+    fn shell_command_preserves_arguments() {
+        let result = before_response_commit(
+            &json!({"text":"!job shell echo hello world"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["jobRequest"]["command"], "echo hello world");
+    }
+
+    #[test]
+    fn empty_shell_command_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"!job shell    "}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+    }
+
+    #[test]
+    fn shell_command_with_surrounding_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"I will run !job shell hostname now."}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+    }
 }
