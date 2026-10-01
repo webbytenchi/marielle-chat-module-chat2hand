@@ -223,4 +223,12 @@ mod tests {
         assert!(!raw.is_empty());
         assert!(raw.contains("Chat2Hand module loaded!"));
     }
+
+    #[test]
+    fn chat2hand_command_transforms_provider_text() {
+        let result = before_send(&json!({"text":"!chat2hand"}), &ready()).unwrap();
+        let text = result["text"].as_str().unwrap();
+        assert_ne!(text, "!chat2hand");
+        assert!(text.contains("Chat2Hand module loaded!"));
+    }
 }
