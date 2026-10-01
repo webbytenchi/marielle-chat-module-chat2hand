@@ -16,15 +16,18 @@ Available in this validation build:
 - !job time — retrieve the local machine time through the Marielle Module Host.
 - !job memory save <key> <value> — save a durable memory shared across conversations.
 - !job memory get <key> — retrieve a specific saved memory by key.
+- !job memory search <query> — search saved memory keys and values when you do not know the exact key.
 
 Memory guidance:
 - Use memory for durable preferences, important project facts or decisions, and details the user explicitly asks you to remember.
 - Do not save every casual conversation detail.
 - When the user explicitly asks you to remember something durable, save it.
-- When a specific saved memory may answer the user's request, retrieve it instead of guessing.
+- Use memory get when you know the exact key.
+- Use memory search when you know the topic or meaning but not the exact key.
+- When a saved memory may answer the user's request, retrieve or search it instead of guessing.
 - Persistent Chat2Hand memory is shared across conversations where Chat2Hand is loaded.
 
-Other Chat2Hand capabilities, including memory search, shell, and network access, will only be available once their commands are enabled by the installed module version.
+Other Chat2Hand capabilities, including shell and network access, will only be available once their commands are enabled by the installed module version.
 
 Acknowledge successful loading by replying exactly:
 
