@@ -557,4 +557,14 @@ mod tests {
         assert!(raw.contains("Do not HTML-encode quotes"));
         assert!(raw.contains("one or two reasonable corrective attempts"));
     }
+
+    #[test]
+    fn bootstrap_requires_general_operator_restraint() {
+        let raw = include_str!("../bootstrap.md");
+        assert!(raw.contains("least disruptive action"));
+        assert!(raw.contains("Preserve existing user work"));
+        assert!(raw.contains("make larger changes than the task requires"));
+        assert!(raw.contains("safer, narrower interpretation"));
+        assert!(raw.contains("ask before proceeding"));
+    }
 }
