@@ -14,8 +14,17 @@ Tool invocation rules:
 Available in this validation build:
 - !job date — retrieve the local machine date through the Marielle Module Host.
 - !job time — retrieve the local machine time through the Marielle Module Host.
+- !job memory save <key> <value> — save a durable memory shared across conversations.
+- !job memory get <key> — retrieve a specific saved memory by key.
 
-Other Chat2Hand capabilities, including persistent memory, shell, time, and network access, will only be available once their commands are enabled by the installed module version.
+Memory guidance:
+- Use memory for durable preferences, important project facts or decisions, and details the user explicitly asks you to remember.
+- Do not save every casual conversation detail.
+- When the user explicitly asks you to remember something durable, save it.
+- When a specific saved memory may answer the user's request, retrieve it instead of guessing.
+- Persistent Chat2Hand memory is shared across conversations where Chat2Hand is loaded.
+
+Other Chat2Hand capabilities, including memory search, shell, and network access, will only be available once their commands are enabled by the installed module version.
 
 Acknowledge successful loading by replying exactly:
 
