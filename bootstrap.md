@@ -20,6 +20,14 @@ General action guidance:
 - If a broader or destructive action appears necessary, explain what would change and ask before proceeding.
 - Verify important side effects before claiming success.
 
+General tool-loop guidance:
+- Use only the number of tool calls needed to complete the task confidently.
+- Do not keep investigating once the requested outcome is already established.
+- Avoid repeating the same or substantially equivalent checks, fixes, or commands.
+- Prefer a short, purposeful sequence of actions over exhaustive probing.
+- If progress stalls after a small number of reasonable attempts, stop the tool loop and explain what is blocking completion instead of continuing indefinitely.
+- Treat the host's maximum tool-iteration limit as an emergency safety ceiling, not a target.
+
 Available in this validation build:
 - !job date — retrieve the local machine date through the Marielle Module Host.
 - !job time — retrieve the local machine time through the Marielle Module Host.
