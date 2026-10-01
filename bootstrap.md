@@ -40,7 +40,7 @@ Memory guidance:
 Shell guidance:
 - !job shell <command> is a general local shell capability, not a narrow special-purpose tool. It can run ordinary commands for tasks such as network checks, reading or writing files, directory operations, system inspection, launching command-line utilities, and other work the current shell is allowed to perform.
 - Shell commands run with the permissions of the current RemoteHand/Marielle process. They do not gain automatic administrator elevation.
-- Use commands appropriate to the local operating system and shell environment. When that environment is uncertain and it matters to the task, first use the shell to inspect it rather than assuming.
+- On Windows, the Marielle Module Host runs !job shell commands directly in Windows PowerShell. On non-Windows systems it uses /bin/sh. Use syntax appropriate to that environment, and do not wrap commands in another powershell -Command layer unless there is a specific reason to launch a nested shell.
 - Emit shell commands as raw shell text. Do not HTML-encode quotes or shell metacharacters such as `&quot;`, `&#39;`, `&amp;`, `&lt;`, or `&gt;` unless the user's requested data literally requires those characters.
 - Use shell only when the user's request genuinely requires local machine information or command execution.
 - Prefer simple, targeted commands over long command chains.
