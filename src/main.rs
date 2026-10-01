@@ -19,6 +19,31 @@ struct ModuleHello<'a> {
     module_version: &'a str,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostEnvironment {
+    #[serde(default)]
+    platform: String,
+    #[serde(default)]
+    os: String,
+    #[serde(default)]
+    architecture: String,
+    #[serde(default)]
+    shell: String,
+    #[serde(default)]
+    working_directory: String,
+    #[serde(default)]
+    home_directory: String,
+    #[serde(default)]
+    temp_directory: String,
+    #[serde(default)]
+    path_separator: String,
+    #[serde(default)]
+    hostname: String,
+    #[serde(default)]
+    detected_cli_tools: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HostReady {
@@ -28,6 +53,8 @@ struct HostReady {
     api_version: u32,
     #[serde(default)]
     granted_permissions: Vec<String>,
+    #[serde(default)]
+    environment: HostEnvironment,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,14 +116,53 @@ fn has_permission(ready: &HostReady, permission: &str) -> bool {
         .any(|granted| granted == permission)
 }
 
-fn load_bootstrap() -> Result<String, String> {
+fn environment_bootstrap(environment: &HostEnvironment) -> String {
+    let show = |value: &str| {
+        if value.trim().is_empty() {
+            "unknown".to_string()
+        } else {
+            value.trim().to_string()
+        }
+    };
+    let tools = if environment.detected_cli_tools.is_empty() {
+        "- No common PATH-resolvable CLI tools were pre-detected.".to_string()
+    } else {
+        environment
+            .detected_cli_tools
+            .iter()
+            .take(64)
+            .map(|tool| format!("- {tool}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    format!(
+        "Current host environment:\n- Platform: {}\n- OS: {}\n- Architecture: {}\n- Shell: {}\n- Working directory: {}\n- Home directory: {}\n- Temp directory: {}\n- Path separator: {}\n- Hostname: {}\n\nAvailable command-line tools detected from the current environment:\n{}\n\nThis detected tool list is informative, not exhaustive. You are not limited to these commands. When a task calls for another command, discover and use other tools available in the current shell environment as needed. If availability is uncertain, check first rather than assuming.",
+        show(&environment.platform),
+        show(&environment.os),
+        show(&environment.architecture),
+        show(&environment.shell),
+        show(&environment.working_directory),
+        show(&environment.home_directory),
+        show(&environment.temp_directory),
+        show(&environment.path_separator),
+        show(&environment.hostname),
+        tools,
+    )
+}
+
+fn load_bootstrap(ready: &HostReady) -> Result<String, String> {
     let raw = fs::read_to_string("bootstrap.md")
         .map_err(|error| format!("cannot read Chat2Hand bootstrap: {error}"))?;
     let text = raw.trim();
-    if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+    if text.is_empty() {
         return Err("Chat2Hand bootstrap is empty or too large".to_string());
     }
-    Ok(text.to_string())
+    let combined = format!("{text}\n\n{}", environment_bootstrap(&ready.environment));
+    if combined.chars().count() > MAX_TEXT_CHARS {
+        return Err("Chat2Hand bootstrap is empty or too large".to_string());
+    }
+    Ok(combined)
 }
 
 fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
@@ -112,7 +178,7 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
         if !has_permission(ready, "messages.transform") {
             return Err("Chat2Hand requires messages.transform".to_string());
         }
-        return Ok(json!({"text":load_bootstrap()?}));
+        return Ok(json!({"text":load_bootstrap(ready)?}));
     }
 
     Ok(json!({"text":text}))
@@ -324,6 +390,22 @@ mod tests {
                 "memory.read".to_string(),
                 "memory.write".to_string(),
             ],
+            environment: HostEnvironment {
+                platform: "windows".to_string(),
+                os: "Windows".to_string(),
+                architecture: "x86_64".to_string(),
+                shell: "powershell.exe".to_string(),
+                working_directory: r"C:\Users\Ringo".to_string(),
+                home_directory: r"C:\Users\Ringo".to_string(),
+                temp_directory: r"C:\Temp".to_string(),
+                path_separator: "\\".to_string(),
+                hostname: "TESTBOX".to_string(),
+                detected_cli_tools: vec![
+                    "git.exe".to_string(),
+                    "npm.cmd".to_string(),
+                    "powershell.exe".to_string(),
+                ],
+            },
         }
     }
 
@@ -347,6 +429,20 @@ mod tests {
         let raw = include_str!("../bootstrap.md").trim();
         assert!(!raw.is_empty());
         assert!(raw.contains("Chat2Hand module loaded!"));
+    }
+
+    #[test]
+    fn chat2hand_bootstrap_includes_host_environment() {
+        let result = before_send(&json!({"text":"!chat2hand"}), &ready()).unwrap();
+        let text = result["text"].as_str().unwrap();
+        assert!(text.contains("Current host environment:"));
+        assert!(text.contains("- Platform: windows"));
+        assert!(text.contains("- Shell: powershell.exe"));
+        assert!(text.contains("- git.exe"));
+        assert!(text.contains("- npm.cmd"));
+        assert!(text.contains("informative, not exhaustive"));
+        assert!(text.contains("You are not limited to these commands"));
+        assert!(text.contains("check first rather than assuming"));
     }
 
     #[test]
