@@ -19,31 +19,6 @@ struct ModuleHello<'a> {
     module_version: &'a str,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HostEnvironment {
-    #[serde(default)]
-    platform: String,
-    #[serde(default)]
-    os: String,
-    #[serde(default)]
-    architecture: String,
-    #[serde(default)]
-    shell: String,
-    #[serde(default)]
-    working_directory: String,
-    #[serde(default)]
-    home_directory: String,
-    #[serde(default)]
-    temp_directory: String,
-    #[serde(default)]
-    path_separator: String,
-    #[serde(default)]
-    hostname: String,
-    #[serde(default)]
-    detected_cli_tools: Vec<String>,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HostReady {
@@ -53,8 +28,6 @@ struct HostReady {
     api_version: u32,
     #[serde(default)]
     granted_permissions: Vec<String>,
-    #[serde(default)]
-    environment: HostEnvironment,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,7 +89,57 @@ fn has_permission(ready: &HostReady, permission: &str) -> bool {
         .any(|granted| granted == permission)
 }
 
-fn environment_bootstrap(environment: &HostEnvironment) -> String {
+#[cfg(windows)]
+fn discovery_command() -> &'static str {
+    r#"$ErrorActionPreference='SilentlyContinue'; $arch=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString(); if($arch -eq 'X64'){$arch='x86_64'}elseif($arch -eq 'Arm64'){$arch='aarch64'}else{$arch=$arch.ToLowerInvariant()}; Write-Output ('ARCH='+$arch); Write-Output ('WORKDIR='+(Get-Location).Path); Write-Output ('HOME='+$env:USERPROFILE); Write-Output ('TEMP='+([IO.Path]::GetTempPath().TrimEnd('\'))); Write-Output ('HOSTNAME='+$env:COMPUTERNAME); $checks=@(@{Name='cargo';Args=@('--version')},@{Name='curl';Args=@('--version')},@{Name='dotnet';Args=@('--version')},@{Name='ffmpeg';Args=@('-version')},@{Name='git';Args=@('--version')},@{Name='node';Args=@('--version')},@{Name='npm';Args=@('--version')},@{Name='npx';Args=@('--version')},@{Name='powershell';Args=@('-NoLogo','-NoProfile','-Command','$PSVersionTable.PSVersion.ToString()')},@{Name='pwsh';Args=@('--version')},@{Name='python';Args=@('--version')},@{Name='py';Args=@('--version')},@{Name='rustc';Args=@('--version')},@{Name='ssh';Args=@('-V')},@{Name='tar';Args=@('--version')},@{Name='winget';Args=@('--version')}); foreach($check in $checks){$cmd=Get-Command -Name $check.Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($null -ne $cmd){$global:LASTEXITCODE=$null; & $cmd.Source @($check.Args) *> $null; if($LASTEXITCODE -eq 0){Write-Output ('TOOL='+$cmd.Name)}}}"#
+}
+
+#[cfg(not(windows))]
+fn discovery_command() -> &'static str {
+    r#"printf 'ARCH=%s\n' "$(uname -m 2>/dev/null)"; printf 'WORKDIR=%s\n' "$(pwd)"; printf 'HOME=%s\n' "${HOME:-}"; printf 'TEMP=%s\n' "${TMPDIR:-/tmp}"; printf 'HOSTNAME=%s\n' "$(hostname 2>/dev/null)"; for spec in 'cargo --version' 'curl --version' 'dotnet --version' 'ffmpeg -version' 'git --version' 'node --version' 'npm --version' 'npx --version' 'python --version' 'python3 --version' 'rustc --version' 'ssh -V' 'tar --version'; do set -- $spec; cmd="$1"; shift; if command -v "$cmd" >/dev/null 2>&1 && "$cmd" "$@" >/dev/null 2>&1; then printf 'TOOL=%s\n' "$cmd"; fi; done"#
+}
+
+fn discovered_environment_bootstrap(job_result: &Value) -> String {
+    let platform = job_result
+        .get("platform")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let shell = job_result
+        .get("shell")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let stdout = job_result
+        .get("stdout")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    let mut architecture = String::new();
+    let mut working_directory = String::new();
+    let mut home_directory = String::new();
+    let mut temp_directory = String::new();
+    let mut hostname = String::new();
+    let mut tools = Vec::new();
+
+    for line in stdout.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "ARCH" => architecture = value.to_string(),
+            "WORKDIR" => working_directory = value.to_string(),
+            "HOME" => home_directory = value.to_string(),
+            "TEMP" => temp_directory = value.to_string(),
+            "HOSTNAME" => hostname = value.to_string(),
+            "TOOL" if !value.is_empty() => tools.push(value.to_string()),
+            _ => {}
+        }
+    }
+
+    tools.sort_by_key(|value| value.to_ascii_lowercase());
+    tools.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    tools.truncate(64);
+
     let show = |value: &str| {
         if value.trim().is_empty() {
             "unknown".to_string()
@@ -124,41 +147,45 @@ fn environment_bootstrap(environment: &HostEnvironment) -> String {
             value.trim().to_string()
         }
     };
-    let tools = if environment.detected_cli_tools.is_empty() {
-        "- No common PATH-resolvable CLI tools were pre-detected.".to_string()
+    let os = match platform {
+        "windows" => "Windows",
+        "unix" => "Unix",
+        other => other,
+    };
+    let path_separator = if platform == "windows" { "\\" } else { "/" };
+    let tool_text = if tools.is_empty() {
+        "- No common command-line tools were verified during bootstrap.".to_string()
     } else {
-        environment
-            .detected_cli_tools
+        tools
             .iter()
-            .take(64)
             .map(|tool| format!("- {tool}"))
             .collect::<Vec<_>>()
             .join("\n")
     };
 
     format!(
-        "Current host environment:\n- Platform: {}\n- OS: {}\n- Architecture: {}\n- Shell: {}\n- Working directory: {}\n- Home directory: {}\n- Temp directory: {}\n- Path separator: {}\n- Hostname: {}\n\nAvailable command-line tools detected from the current environment:\n{}\n\nThis detected tool list is informative, not exhaustive. You are not limited to these commands. When a task calls for another command, discover and use other tools available in the current shell environment as needed. If availability is uncertain, check first rather than assuming.",
-        show(&environment.platform),
-        show(&environment.os),
-        show(&environment.architecture),
-        show(&environment.shell),
-        show(&environment.working_directory),
-        show(&environment.home_directory),
-        show(&environment.temp_directory),
-        show(&environment.path_separator),
-        show(&environment.hostname),
-        tools,
+        "Current host environment discovered by Chat2Hand:\n- Platform: {}\n- OS: {}\n- Architecture: {}\n- Shell: {}\n- Working directory: {}\n- Home directory: {}\n- Temp directory: {}\n- Path separator: {}\n- Hostname: {}\n\nVerified command-line tools discovered by Chat2Hand:\n{}\n\nThis verified tool list is informative, not exhaustive. You are not limited to these commands. When a task calls for something else, discover and use other commands available in the current shell environment as needed. If availability is uncertain, check first rather than assuming.",
+        show(platform),
+        show(os),
+        show(&architecture),
+        show(shell),
+        show(&working_directory),
+        show(&home_directory),
+        show(&temp_directory),
+        path_separator,
+        show(&hostname),
+        tool_text,
     )
 }
 
-fn load_bootstrap(ready: &HostReady) -> Result<String, String> {
+fn load_bootstrap(job_result: &Value) -> Result<String, String> {
     let raw = fs::read_to_string("bootstrap.md")
         .map_err(|error| format!("cannot read Chat2Hand bootstrap: {error}"))?;
     let text = raw.trim();
     if text.is_empty() {
         return Err("Chat2Hand bootstrap is empty or too large".to_string());
     }
-    let combined = format!("{text}\n\n{}", environment_bootstrap(&ready.environment));
+    let combined = format!("{text}\n\n{}", discovered_environment_bootstrap(job_result));
     if combined.chars().count() > MAX_TEXT_CHARS {
         return Err("Chat2Hand bootstrap is empty or too large".to_string());
     }
@@ -178,7 +205,18 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
         if !has_permission(ready, "messages.transform") {
             return Err("Chat2Hand requires messages.transform".to_string());
         }
-        return Ok(json!({"text":load_bootstrap(ready)?}));
+        if !has_permission(ready, "jobs.execute") {
+            return Err("Chat2Hand requires jobs.execute".to_string());
+        }
+        if let Some(job_result) = params.get("jobResult") {
+            return Ok(json!({"text":load_bootstrap(job_result)?}));
+        }
+        return Ok(json!({
+            "jobRequest":{
+                "kind":"shell",
+                "command":discovery_command()
+            }
+        }));
     }
 
     Ok(json!({"text":text}))
@@ -390,22 +428,6 @@ mod tests {
                 "memory.read".to_string(),
                 "memory.write".to_string(),
             ],
-            environment: HostEnvironment {
-                platform: "windows".to_string(),
-                os: "Windows".to_string(),
-                architecture: "x86_64".to_string(),
-                shell: "powershell.exe".to_string(),
-                working_directory: r"C:\Users\Ringo".to_string(),
-                home_directory: r"C:\Users\Ringo".to_string(),
-                temp_directory: r"C:\Temp".to_string(),
-                path_separator: "\\".to_string(),
-                hostname: "TESTBOX".to_string(),
-                detected_cli_tools: vec![
-                    "git.exe".to_string(),
-                    "npm.cmd".to_string(),
-                    "powershell.exe".to_string(),
-                ],
-            },
         }
     }
 
@@ -432,22 +454,53 @@ mod tests {
     }
 
     #[test]
-    fn chat2hand_bootstrap_includes_host_environment() {
+    fn chat2hand_bootstrap_requests_its_own_environment_discovery() {
         let result = before_send(&json!({"text":"!chat2hand"}), &ready()).unwrap();
-        let text = result["text"].as_str().unwrap();
-        assert!(text.contains("Current host environment:"));
-        assert!(text.contains("- Platform: windows"));
-        assert!(text.contains("- Shell: powershell.exe"));
-        assert!(text.contains("- git.exe"));
-        assert!(text.contains("- npm.cmd"));
-        assert!(text.contains("informative, not exhaustive"));
-        assert!(text.contains("You are not limited to these commands"));
-        assert!(text.contains("check first rather than assuming"));
+        assert_eq!(result["jobRequest"]["kind"], "shell");
+        let command = result["jobRequest"]["command"].as_str().unwrap();
+        assert!(!command.is_empty());
     }
 
     #[test]
-    fn chat2hand_command_transforms_provider_text() {
-        let result = before_send(&json!({"text":"!chat2hand"}), &ready()).unwrap();
+    fn chat2hand_bootstrap_includes_discovered_environment() {
+        let job_result = json!({
+            "kind":"shell",
+            "platform":"windows",
+            "shell":"powershell.exe",
+            "success":true,
+            "stdout":"ARCH=x86_64\nWORKDIR=C:\\Work\nHOME=C:\\Users\\Ringo\nTEMP=C:\\Temp\nHOSTNAME=TESTBOX\nTOOL=git.exe\nTOOL=node.exe\n"
+        });
+        let result = before_send(
+            &json!({"text":"!chat2hand","jobResult":job_result}),
+            &ready(),
+        )
+        .unwrap();
+        let text = result["text"].as_str().unwrap();
+        assert!(text.contains("Current host environment discovered by Chat2Hand:"));
+        assert!(text.contains("- Platform: windows"));
+        assert!(text.contains("- Shell: powershell.exe"));
+        assert!(text.contains("- Hostname: TESTBOX"));
+        assert!(text.contains("Verified command-line tools discovered by Chat2Hand:"));
+        assert!(text.contains("- git.exe"));
+        assert!(text.contains("- node.exe"));
+        assert!(text.contains("informative, not exhaustive"));
+        assert!(text.contains("You are not limited to these commands"));
+    }
+
+    #[test]
+    fn chat2hand_command_transforms_provider_text_after_discovery() {
+        let job_result = json!({
+            "kind":"shell",
+            "platform":"windows",
+            "shell":"powershell.exe",
+            "success":true,
+            "stdout":"ARCH=x86_64\n"
+        });
+        let result = before_send(
+            &json!({"text":"!chat2hand","jobResult":job_result}),
+            &ready(),
+        )
+        .unwrap();
         let text = result["text"].as_str().unwrap();
         assert_ne!(text, "!chat2hand");
         assert!(text.contains("Chat2Hand module loaded!"));
