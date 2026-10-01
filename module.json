@@ -1,0 +1,20 @@
+{
+  "id": "chat2hand",
+  "name": "Chat2Hand",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "minMarielleVersion": "0.2.0",
+  "description": "Private Chat2Hand backend tool module for Marielle Chat.",
+  "permissions": [
+    "messages.inspect",
+    "messages.transform"
+  ],
+  "runtime": {
+    "kind": "executable",
+    "entrypoints": {
+      "windows-x86_64": "bin/windows-x86_64/chat2hand.exe",
+      "linux-x86_64": "bin/linux-x86_64/chat2hand",
+      "linux-aarch64": "bin/linux-aarch64/chat2hand"
+    }
+  }
+}
