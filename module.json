@@ -7,7 +7,10 @@
   "description": "Private Chat2Hand backend tool module for Marielle Chat.",
   "permissions": [
     "messages.inspect",
-    "messages.transform"
+    "messages.transform",
+    "responses.intercept",
+    "provider.continue",
+    "jobs.execute"
   ],
   "runtime": {
     "kind": "executable",
