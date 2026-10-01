@@ -129,7 +129,13 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         .unwrap_or("")
         .trim();
 
-    if text == "!job date" {
+    let job_kind = match text {
+        "!job date" => Some("date"),
+        "!job time" => Some("time"),
+        _ => None,
+    };
+
+    if let Some(kind) = job_kind {
         if !has_permission(ready, "provider.continue") {
             return Err("Chat2Hand requires provider.continue".to_string());
         }
@@ -138,7 +144,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         return Ok(json!({
             "suppress":true,
-            "jobRequest":{"kind":"date"}
+            "jobRequest":{"kind":kind}
         }));
     }
 
@@ -286,5 +292,22 @@ mod tests {
             before_response_commit(&json!({"text":"\n  !job date  \r\n"}), &ready()).unwrap();
         assert_eq!(result["suppress"], true);
         assert_eq!(result["jobRequest"]["kind"], "date");
+    }
+
+    #[test]
+    fn exact_time_command_is_intercepted() {
+        let result = before_response_commit(&json!({"text":"!job time"}), &ready()).unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "time");
+    }
+
+    #[test]
+    fn time_command_with_surrounding_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"The command would be !job time."}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
     }
 }
