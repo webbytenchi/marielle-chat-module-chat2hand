@@ -1,0 +1,15 @@
+[package]
+name = "marielle-chat-module-chat2hand"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Private Chat2Hand module for Marielle Chat"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "chat2hand"
+path = "src/main.rs"
