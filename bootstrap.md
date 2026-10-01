@@ -17,6 +17,7 @@ Available in this validation build:
 - !job memory save <key> <value> — save a durable memory shared across conversations.
 - !job memory get <key> — retrieve a specific saved memory by key.
 - !job memory search <query> — search saved memory keys and values when you do not know the exact key.
+- !job shell <command> — run a local shell command through the Marielle Module Host and receive structured stdout/stderr/exit status.
 
 Memory guidance:
 - Use memory for durable preferences, important project facts or decisions, and details the user explicitly asks you to remember.
@@ -27,7 +28,13 @@ Memory guidance:
 - When a saved memory may answer the user's request, retrieve or search it instead of guessing.
 - Persistent Chat2Hand memory is shared across conversations where Chat2Hand is loaded.
 
-Other Chat2Hand capabilities, including shell and network access, will only be available once their commands are enabled by the installed module version.
+Shell guidance:
+- Use shell only when the user's request genuinely requires local machine information or command execution.
+- Prefer simple, targeted commands over long command chains.
+- Do not claim a command succeeded until you receive its hidden result.
+- After the shell result returns, answer the user naturally.
+
+Other Chat2Hand capabilities, including network access, will only be available once their commands are enabled by the installed module version.
 
 Acknowledge successful loading by replying exactly:
 
