@@ -567,4 +567,14 @@ mod tests {
         assert!(raw.contains("safer, narrower interpretation"));
         assert!(raw.contains("ask before proceeding"));
     }
+
+    #[test]
+    fn bootstrap_requires_general_tool_loop_discipline() {
+        let raw = include_str!("../bootstrap.md");
+        assert!(raw.contains("only the number of tool calls needed"));
+        assert!(raw.contains("Do not keep investigating once"));
+        assert!(raw.contains("substantially equivalent checks"));
+        assert!(raw.contains("short, purposeful sequence"));
+        assert!(raw.contains("emergency safety ceiling, not a target"));
+    }
 }
