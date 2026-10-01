@@ -201,6 +201,22 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }));
     }
 
+    if let Some(command) = text.strip_prefix("!job shell ") {
+        if !has_permission(ready, "provider.continue")
+            || !has_permission(ready, "jobs.execute")
+        {
+            return Err("Chat2Hand shell permissions are unavailable".to_string());
+        }
+        let command = command.trim();
+        if command.is_empty() {
+            return Ok(json!({"suppress":false}));
+        }
+        return Ok(json!({
+            "suppress":true,
+            "jobRequest":{"kind":"shell","command":command}
+        }));
+    }
+
     Ok(json!({"suppress":false}))
 }
 
