@@ -1,236 +1,92 @@
-# Chat2Hand Module Design
+# Chat2Hand v0.1.0 Design
 
 **Repository:** `webbytenchi/marielle-chat-module-chat2hand`  
-**Status:** Design phase  
-**Target host:** Marielle Chat v0.2.0+  
-**Initial module version:** v0.1.0 (planned)
+**Status:** v0.1.0 release design  
+**Host:** Marielle Chat v0.2.0+  
+**Module API:** v1
 
 ## Purpose
 
 Chat2Hand is a private backend module for Marielle Chat.
 
-Its purpose is to give Marielle/provider a controlled local tool interface without baking Chat2Hand-specific behavior into the public Marielle Chat codebase.
+It adds a controlled provider-facing tool protocol without embedding Chat2Hand-specific behavior into the public Marielle Chat core.
 
-Marielle Chat remains the conversation/provider host. Chat2Hand acts as a backend tool module that can:
+Marielle owns generic module hosting, permission enforcement, hidden provider continuation, generic jobs, and module-scoped storage. Chat2Hand owns the `!chat2hand` bootstrap, `!job` grammar, environment discovery policy, tool-use guidance, and interpretation of provider control traffic.
 
-- inspect or transform outgoing user messages
-- intercept provider replies
-- suppress intermediate tool-control replies from the visible transcript
-- execute approved local jobs through RemoteHand
-- return job results to the provider as hidden continuations
-- allow the provider to continue reasoning until it produces a final visible answer
-- maintain module-specific per-turn state and memory
-
-## Architectural boundary
-
-The public Marielle Chat core should know only about generic **Marielle Modules**.
-
-It should not know the meaning of:
-
-- `!chat2hand`
-- `!job`
-- Chat2Hand bootstrap instructions
-- Chat2Hand memory semantics
-- Chat2Hand job types
-
-Those belong entirely to this module.
-
-Conceptually:
+## Architecture boundary
 
 ```text
 RemoteHand
 └── Marielle Chat
+    ├── conversation/provider engine
     └── Marielle Module Host
-        └── Chat2Hand Module
+        └── Chat2Hand
 ```
 
-## Module installation
+The Module Host remains generic. It does not know the meaning of Chat2Hand control commands and does not proactively send machine-environment data to modules.
 
-Preferred user experience:
+Chat2Hand requests generic host jobs only through permissions granted in `module.json`.
 
-```text
-Marielle Chat
-→ Settings
-→ Modules
-→ Install Module…
-```
+## Runtime model
 
-Chat2Hand should be distributed as a versioned ZIP package, for example:
+Chat2Hand is a separate native executable launched for a module hook call.
 
-```text
-marielle-chat-module-chat2hand-v0.1.0.zip
-```
+The process:
 
-Marielle Chat should validate:
+1. emits `module.hello`
+2. receives `host.ready` with module identity, Module API version, and granted permissions
+3. receives one `host.request`
+4. returns one `module.response`
+5. exits
 
-- module manifest
-- Module API version
-- minimum/compatible Marielle version
-- requested permissions
+IPC is length-prefixed JSON and bounded by the Marielle Module Host.
 
-Installed modules should support:
+## Bootstrap flow
 
-- Enable
-- Disable
-- Uninstall
-
-The exact physical module storage path is intentionally not locked yet.
-
-## Runtime isolation
-
-Preferred design:
-
-```text
-Marielle backend
-      │
-      │ controlled IPC / Module API
-      ▼
-Chat2Hand module process
-```
-
-A separate process is preferred over directly loading arbitrary native module code into Marielle's process.
-
-Benefits include:
-
-- a module crash does not have to crash Marielle
-- permissions can be enforced at the boundary
-- module lifecycle can be controlled explicitly
-- dangerous capabilities such as local job execution remain isolated
-
-The exact IPC protocol remains an open design item.
-
-## Message model
-
-Marielle should distinguish three message layers:
-
-1. **Visible transcript** — what the user sees in chat
-2. **Provider context** — what is actually sent to/retained for the provider
-3. **Hidden module/control messages** — tool commands and tool results used only for orchestration
-
-This distinction is required so Chat2Hand can augment provider context without cluttering the visible conversation.
-
-## Scenario 1: load Chat2Hand
-
-User enters:
+Visible user input:
 
 ```text
 !chat2hand
 ```
 
-Visible transcript keeps:
+remains visible and stored as typed.
+
+For `messages.before_send`, Chat2Hand first requests a generic shell discovery job. After the job result returns to a repeated before-send hook, the module builds the provider-facing bootstrap from:
+
+- package-owned `bootstrap.md`
+- platform and shell reported by the generic shell result
+- architecture
+- working directory
+- home directory
+- temp directory
+- hostname
+- a verified, curated command-line-tool list
+
+On Windows, tool discovery runs harmless version probes and only includes commands whose probe exits successfully. This avoids treating Windows App Execution Aliases as usable tools.
+
+The discovered list is informative, not a whitelist. The provider may check and use other available commands when needed.
+
+## Provider control grammar
+
+v0.1.0 supports:
 
 ```text
-User:
-!chat2hand
+!job date
+!job time
+!job memory save <key> <value>
+!job memory get <key>
+!job memory search <query>
+!job memory history <key>
+!job shell <command>
 ```
 
-Chat2Hand recognizes the command and substitutes a full hidden bootstrap as the provider-bound content.
+There is no separate `curl`, file, ping, git, process, or similar command in v0.1.0. Those workflows normally belong under the general `!job shell` capability.
 
-The bootstrap should end with an instruction causing the provider to respond:
+`!chat2hand off` is not implemented in v0.1.0.
 
-```text
-Chat2Hand module loaded!
-```
+## Exact-match execution rule
 
-The bootstrap itself is not shown in the visible chat.
-
-The provider-context form should remain available for subsequent turns so the provider continues to understand the Chat2Hand tool protocol.
-
-The bootstrap should live inside the Chat2Hand module package so it can evolve independently of Marielle Chat.
-
-## Scenario 2: provider uses a tool
-
-User asks:
-
-```text
-please get the full hostname
-```
-
-Chat2Hand sees no user-side control command and passes the message through unchanged.
-
-Because the provider already has the Chat2Hand bootstrap, it may answer with:
-
-```text
-!job shell hostname
-```
-
-Chat2Hand intercepts this provider response.
-
-The control reply:
-
-- is not shown in chat
-- is not committed as a normal visible Marielle reply
-
-Chat2Hand executes the local job through the RemoteHand/job layer.
-
-Example local result:
-
-```text
-DESKTOP-RINGO
-```
-
-Chat2Hand sends the result back to the provider as a hidden continuation.
-
-The provider then produces a normal response such as:
-
-```text
-The full hostname is DESKTOP-RINGO.
-```
-
-Because this is not a control command, it is shown normally.
-
-Visible transcript:
-
-```text
-User:
-please get the full hostname
-
-Marielle:
-The full hostname is DESKTOP-RINGO.
-```
-
-## Hidden tool loop
-
-One user turn may require more than one tool operation.
-
-```text
-User
-  ↓
-Provider
-  ↓
-!job ...
-  ↓
-Chat2Hand executes
-  ↓
-hidden result
-  ↓
-Provider
-  ↓
-!job ...
-  ↓
-Chat2Hand executes
-  ↓
-hidden result
-  ↓
-Provider
-  ↓
-final visible Marielle reply
-```
-
-The module therefore needs per-turn execution state.
-
-Required safeguards should include:
-
-- maximum tool iterations per user turn
-- maximum cumulative tool runtime
-- maximum tool-result/output size
-- cancellation support
-
-Exact limits remain to be defined.
-
-## Command execution rule
-
-Provider commands must execute only when the **entire provider response** matches a valid Chat2Hand control command.
+A provider job executes only when the entire trimmed response is one valid control command.
 
 Executable:
 
@@ -241,233 +97,133 @@ Executable:
 Not executable:
 
 ```text
-You can use !job shell hostname to retrieve the hostname.
-```
-
-The bootstrap should instruct the provider that a tool request must be emitted as only the control command, with no surrounding explanation.
-
-This rule prevents accidental command execution when a command is merely discussed or quoted.
-
-# Initial command protocol
-
-## User commands
-
-### Enable/load Chat2Hand
-
-```text
-!chat2hand
-```
-
-Purpose:
-
-- activate Chat2Hand behavior for the current provider context
-- replace the provider-bound form of the visible command with the hidden Chat2Hand bootstrap
-
-### Disable Chat2Hand
-
-```text
-!chat2hand off
-```
-
-Purpose:
-
-- stop Chat2Hand tool behavior for the relevant context/session
-
-The exact persistence semantics of enabled/disabled state remain open.
-
-## Provider commands
-
-### Shell
-
-```text
-!job shell <parameter/s>
-```
-
-Examples:
-
-```text
+I'll check that now.
 !job shell hostname
-!job shell whoami
-!job shell ipconfig /all
 ```
 
-The remainder of the command is treated as the requested shell command/parameters.
-
-Return structured information where practical:
+Not executable:
 
 ```text
-exit_code
-stdout
-stderr
+You could use !job shell hostname.
 ```
 
-Shell is a powerful capability and should receive the strictest permission and execution controls.
+This prevents accidental execution when control syntax is discussed or mixed with ordinary prose.
 
-### Date
+## Malformed-control recovery
+
+If provider output contains `!job` control traffic but fails the exact command grammar, Chat2Hand:
+
+1. suppresses the malformed output
+2. does not execute the malformed command
+3. returns a private continuation instructing the provider to emit exactly one valid single-line `!job` command or answer naturally
+4. lets the hidden provider loop continue
+
+This specifically protects against multiline prose-plus-command leakage and malformed recognized commands.
+
+## Tool-loop discipline
+
+The bootstrap instructs the provider to:
+
+- use only the calls needed to complete the task
+- avoid repeated or substantially equivalent checks
+- stop once the requested outcome is established
+- prefer short purposeful sequences
+- stop and explain after a small number of failed corrective attempts
+- treat the host iteration ceiling as an emergency bound, not a target
+
+Marielle's Module Host currently caps the hidden loop at eight iterations per user turn.
+
+## Shell semantics
+
+`!job shell <command>` is a general local capability.
+
+On Windows, Marielle executes it directly in:
 
 ```text
-!job date
+powershell.exe -NoLogo -NoProfile -NonInteractive -Command
 ```
 
-Returns the date from the machine where RemoteHand is running.
-
-This should be implemented directly rather than spawning a shell merely to retrieve the date.
-
-### Time
+On non-Windows hosts:
 
 ```text
-!job time
+/bin/sh -c
 ```
 
-Returns the local time from the machine where RemoteHand is running.
+The host returns structured fields including success, exit code, stdout, stderr, platform, shell, and truncation flags.
 
-This should be implemented directly rather than spawning a shell merely to retrieve the time.
+Chat2Hand guidance requires checking the actual structured result before claiming success. For file changes and other practical side effects, the provider should verify the result when reasonable.
 
-### Curl / HTTP request
+## Persistent memory
 
-Initial command direction:
+Chat2Hand uses generic module memory jobs owned by Marielle's Module Host.
+
+Supported operations:
+
+- save
+- get
+- search
+- history
+
+Memory is encrypted through RemoteHand Vault under the module namespace.
+
+History returns the current value plus retained prior values when a key changes. Current get/search results must not be used to infer that no prior value existed.
+
+## Permissions
+
+`module.json` requests:
 
 ```text
-!job curl <url>
+messages.inspect
+messages.transform
+responses.intercept
+provider.continue
+jobs.execute
+memory.read
+memory.write
 ```
 
-Example:
+No `network.fetch` permission is requested in v0.1.0.
 
-```text
-!job curl https://example.com/api/status
-```
+## Responsibility boundaries
 
-For the first version, prefer a controlled HTTP request implementation over blindly exposing all native `curl` command-line options.
+### RemoteHand
 
-Potential result fields:
+Owns:
 
-```text
-status
-content-type
-body
-```
+- generic Plugin API host services
+- Vault infrastructure
+- OS process permissions
+- generic clipboard/file/link services used by Marielle
 
-The exact grammar, supported HTTP methods, headers, request bodies, redirect behavior, size limits, and network restrictions remain open.
+### Marielle Chat
 
-### Memory
+Owns:
 
-Initial requirement:
+- conversation/provider engine
+- generic Module Host and Module API
+- module install/enable/disable/remove
+- permission enforcement
+- generic shell/date/time/HTTP/memory jobs
+- hidden continuation loop
+- module activity/timing/debug-trace surfaces
 
-```text
-!job memory [save/search keys]
-```
+### Chat2Hand
 
-Proposed refined grammar:
-
-```text
-!job memory save <key> <value>
-!job memory get <key>
-!job memory search <query>
-```
-
-The memory store belongs to Chat2Hand rather than ordinary Marielle conversation history.
-
-Open questions include:
-
-- storage mechanism
-- encryption requirements
-- indexing/search method
-- key naming rules
-- overwrite semantics
-- delete support
-- value size limits
-- whether memory is global, profile-scoped, or conversation-scoped
-
-# Responsibility boundaries
-
-## Marielle Chat
-
-Responsible for:
-
-- chat UI
-- conversation persistence
-- provider abstraction
-- generic Module Host
-- generic Module API
-- module installation
-- compatibility checking
-- permission approval/enforcement
-- outgoing-message hook plumbing
-- provider-response hook plumbing
-- hidden continuation plumbing
-
-## Chat2Hand module
-
-Responsible for:
+Owns:
 
 - `!chat2hand`
-- `!chat2hand off`
-- Chat2Hand bootstrap
-- `!job` protocol
-- provider-response interception
-- hidden tool-call loop
-- job request construction
-- tool-result handling
-- per-turn Chat2Hand state
-- Chat2Hand-specific memory behavior
+- bootstrap instructions
+- environment/tool discovery request and interpretation
+- `!job` command grammar
+- exact-match execution policy
+- malformed-control recovery
+- shell/memory usage guidance
+- action restraint and tool-loop discipline
 
-## RemoteHand / job engine
+## Known limitations
 
-Responsible for:
-
-- actual local execution
-- process isolation where applicable
-- stdout/stderr/result capture
-- cancellation
-- execution limits
-- permission enforcement
-
-# Version direction
-
-## Marielle Chat
-
-Target milestone:
-
-```text
-v0.2.0
-```
-
-Major architectural feature:
-
-```text
-Marielle Modules / backend Module Host
-```
-
-## Chat2Hand
-
-Repository:
-
-```text
-webbytenchi/marielle-chat-module-chat2hand
-```
-
-Initial module release can begin independently as:
-
-```text
-v0.1.0
-```
-
-# Open design items
-
-Before implementation is locked, decide:
-
-- module manifest schema
-- Module API versioning rules
-- IPC transport/protocol
-- module process lifecycle
-- module installation/storage path
-- permission names and approval UX
-- enable/disable persistence
-- final `curl` grammar and restrictions
-- final memory grammar and storage
-- local job execution API
-- shell choice/semantics on Windows
-- per-turn iteration/runtime/output limits
-- cancellation UX
-- error/result envelope returned to the provider
-- logging/debugging behavior for hidden tool traffic
+- no per-conversation `!chat2hand off` state
+- no OS sandbox for native modules
+- no package signing/trust chain
+- no explicit cancellation UI for a long hidden tool turn
+- shell is intentionally broad and therefore powerful
