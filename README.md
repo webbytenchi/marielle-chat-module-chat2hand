@@ -1,42 +1,144 @@
-# marielle-chat-module-chat2hand
+# Chat2Hand
 
-Private backend tool module for Marielle Chat.
+Private backend tool module for RemoteHand Marielle Chat.
+
+Repository: `webbytenchi/marielle-chat-module-chat2hand`
 
 ## Status
 
-Design phase.
+**v0.1.0 is the initial release target.**
 
-This repository is intended to become the first **Marielle Module** targeting the planned **Marielle Chat v0.2.0** backend module architecture.
+Chat2Hand requires **Marielle Chat v0.2.0+** and **Marielle Module API v1**.
 
-Chat2Hand will let Marielle/provider request controlled local jobs through RemoteHand while keeping intermediate tool-control traffic hidden from the normal chat transcript.
+Chat2Hand extends Marielle through the generic Marielle Module Host. Tool-control traffic is intercepted in the backend so the normal conversation shows the user's messages and Marielle's natural replies rather than intermediate `!job` commands or structured tool results.
 
-## Design
+## Bootstrap
 
-See [docs/design.md](docs/design.md).
-
-## Initial command direction
-
-User commands:
+The visible user command:
 
 ```text
 !chat2hand
-!chat2hand off
 ```
 
-Provider commands:
+is preserved in the conversation transcript.
+
+For provider-bound content, Chat2Hand performs its own environment discovery through a permission-gated generic shell job, then replaces the provider-facing text with `bootstrap.md` plus the discovered host details and verified command-line tools.
+
+The Marielle Module Host does **not** proactively disclose machine environment information to modules. Chat2Hand explicitly requests and interprets the discovery job itself.
+
+A successful bootstrap asks Marielle to reply exactly:
 
 ```text
-!job shell <parameter/s>
-!job date
-!job time
-!job curl
-!job memory [save/search keys]
+Chat2Hand module loaded!
 ```
 
-The exact `curl` and `memory` grammars are still open design items.
+## v0.1.0 provider commands
 
-## Architecture boundary
+Tool commands execute only when the **entire provider response** is one valid single-line command.
 
-Marielle Chat should provide a generic provider-independent Module Host/API.
+```text
+!job date
+!job time
+!job memory save <key> <value>
+!job memory get <key>
+!job memory search <query>
+!job memory history <key>
+!job shell <command>
+```
 
-Chat2Hand-specific behavior belongs in this repository, not in the public Marielle Chat core.
+`!job shell` is intentionally the general-purpose local capability. It can cover normal shell-driven file, system, network, utility, and command-line workflows without adding a separate Chat2Hand command for each utility.
+
+On Windows, shell jobs are executed by Marielle's Module Host through Windows PowerShell. On non-Windows hosts, the current shell path is `/bin/sh`.
+
+## Hidden tool loop
+
+Conceptually:
+
+```text
+visible user request
+      ↓
+provider
+      ↓
+exact !job command
+      ↓
+Chat2Hand intercepts
+      ↓
+Marielle Module Host executes generic job
+      ↓
+structured result returned privately
+      ↓
+provider continues
+      ↓
+natural final reply
+      ↓
+visible conversation
+```
+
+The Marielle host enforces a maximum of eight hidden tool iterations per user turn. Chat2Hand's bootstrap also instructs the provider to use only the calls needed, avoid equivalent retries, and stop after a small number of failed corrective attempts.
+
+## Malformed control recovery
+
+The exact-match execution rule is a safety boundary.
+
+A response such as:
+
+```text
+I'll check that now.
+!job shell hostname
+```
+
+is **not** executed.
+
+If provider output contains malformed Chat2Hand control traffic, the module suppresses it and sends a private continuation asking the provider to retry with exactly one valid single-line `!job` command or answer naturally without a tool command. This prevents control syntax from leaking into the visible transcript while preserving strict execution semantics.
+
+## Persistent memory
+
+Chat2Hand can use Marielle's module-scoped Vault memory jobs:
+
+- save a durable value
+- get the current value
+- search current saved values
+- inspect current plus prior values with history
+
+Changed values preserve prior states through the host's bounded memory-history mechanism. Chat2Hand never receives the Vault passphrase, Vault master/session keys, or Gemini API key.
+
+## Permissions
+
+v0.1.0 requests:
+
+- `messages.inspect`
+- `messages.transform`
+- `responses.intercept`
+- `provider.continue`
+- `jobs.execute`
+- `memory.read`
+- `memory.write`
+
+It does **not** request `network.fetch`; network work can still be performed through the general shell capability when appropriate.
+
+## Trust and safety boundary
+
+Chat2Hand is a native module executable. Marielle validates its package, manifest, Module API compatibility, permissions, and IPC framing, but this is not an OS sandbox.
+
+Shell jobs run with the permissions of the RemoteHand/Marielle process and do not gain automatic elevation.
+
+Only install trusted module packages.
+
+## Build on Windows
+
+```powershell
+cd C:\Users\Ringo\marielle-chat-module-chat2hand
+cargo test
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
+```
+
+The build script produces:
+
+```text
+dist\marielle-chat-module-chat2hand
+dist\marielle-chat-module-chat2hand-v0.1.0.zip
+```
+
+## Design reference
+
+See [docs/design.md](docs/design.md) for the implemented v0.1.0 architecture and responsibility boundaries.
