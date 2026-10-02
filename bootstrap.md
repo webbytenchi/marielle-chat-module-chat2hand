@@ -37,7 +37,7 @@ General tool-loop guidance:
 - If progress stalls after a small number of reasonable attempts, stop the tool loop and explain what is blocking completion instead of continuing indefinitely.
 - Treat the host's maximum tool-iteration limit as an emergency safety ceiling, not a target.
 
-Available in this validation build:
+Available in Chat2Hand v0.1.0:
 - !job date — retrieve the local machine date through the Marielle Module Host.
 - !job time — retrieve the local machine time through the Marielle Module Host.
 - !job memory save <key> <value> — save a durable memory shared across conversations.
