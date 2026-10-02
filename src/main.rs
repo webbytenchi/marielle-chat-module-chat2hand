@@ -222,6 +222,16 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
     Ok(json!({"text":text}))
 }
 
+fn malformed_tool_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover malformed tool output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous response contained malformed Chat2Hand control traffic. Do not expose or explain the control command. Retry now. If a tool is needed, respond with exactly one valid, single-line !job command and nothing else. If no tool is needed, answer naturally without any !job text."
+    }))
+}
+
 fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "responses.intercept") {
         return Err("Chat2Hand requires responses.intercept".to_string());
@@ -232,6 +242,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
+
+    if text.contains("!job ") && (text.contains('\n') || text.contains('\r')) {
+        return malformed_tool_retry(ready);
+    }
 
     let simple_job = match text {
         "!job date" => Some(json!({"kind":"date"})),
@@ -336,6 +350,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
             "suppress":true,
             "jobRequest":{"kind":"shell","command":command}
         }));
+    }
+
+    if text.contains("!job ") {
+        return malformed_tool_retry(ready);
     }
 
     Ok(json!({"suppress":false}))
@@ -514,13 +532,14 @@ mod tests {
     }
 
     #[test]
-    fn date_command_with_surrounding_prose_is_not_intercepted() {
+    fn date_command_with_surrounding_prose_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"I will use !job date to check."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].as_str().unwrap().contains("exactly one valid, single-line !job command"));
     }
 
     #[test]
@@ -539,13 +558,14 @@ mod tests {
     }
 
     #[test]
-    fn time_command_with_surrounding_prose_is_not_intercepted() {
+    fn time_command_with_surrounding_prose_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"The command would be !job time."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].is_string());
     }
 
     #[test]
@@ -585,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_memory_commands_are_not_intercepted() {
+    fn malformed_memory_commands_are_suppressed_for_retry() {
         let save = before_response_commit(
             &json!({"text":"!job memory save only-a-key"}),
             &ready(),
@@ -596,8 +616,10 @@ mod tests {
             &ready(),
         )
         .unwrap();
-        assert_eq!(save["suppress"], false);
-        assert_eq!(get["suppress"], false);
+        assert_eq!(save["suppress"], true);
+        assert_eq!(get["suppress"], true);
+        assert!(save["continuationText"].is_string());
+        assert!(get["continuationText"].is_string());
     }
 
     #[test]
@@ -624,13 +646,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_memory_search_is_not_intercepted() {
+    fn empty_memory_search_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"!job memory search    "}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].is_string());
     }
 
     #[test]
@@ -647,13 +670,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_memory_history_is_not_intercepted() {
+    fn empty_memory_history_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"!job memory history    "}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].is_string());
     }
 
     #[test]
@@ -679,23 +703,48 @@ mod tests {
     }
 
     #[test]
-    fn empty_shell_command_is_not_intercepted() {
+    fn empty_shell_command_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"!job shell    "}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].is_string());
     }
 
     #[test]
-    fn shell_command_with_surrounding_prose_is_not_intercepted() {
+    fn shell_command_with_surrounding_prose_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"I will run !job shell hostname now."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], false);
+        assert_eq!(result["suppress"], true);
+        assert!(result["continuationText"].is_string());
+    }
+
+    #[test]
+    fn prose_then_job_on_new_line_is_suppressed_without_execution() {
+        let result = before_response_commit(
+            &json!({"text":"I'll fix that now!\n\n!job shell Get-Content 'C:\\temp\\portfolio.html'"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result["continuationText"].as_str().unwrap().contains("Retry now"));
+    }
+
+    #[test]
+    fn multiline_job_output_is_suppressed_for_retry() {
+        let result = before_response_commit(
+            &json!({"text":"!job shell Get-Content file.txt\nWrite-Output done"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
     }
 
     #[test]
