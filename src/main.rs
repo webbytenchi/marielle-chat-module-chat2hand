@@ -277,7 +277,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         let key = parts.next().unwrap_or("").trim();
         let value = parts.next().unwrap_or("").trim();
         if key.is_empty() || value.is_empty() {
-            return Ok(json!({"suppress":false}));
+            return malformed_tool_retry(ready);
         }
         return Ok(json!({
             "suppress":true,
@@ -294,7 +294,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         let key = key.trim();
         if key.is_empty() {
-            return Ok(json!({"suppress":false}));
+            return malformed_tool_retry(ready);
         }
         return Ok(json!({
             "suppress":true,
@@ -311,7 +311,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         let query = query.trim();
         if query.is_empty() {
-            return Ok(json!({"suppress":false}));
+            return malformed_tool_retry(ready);
         }
         return Ok(json!({
             "suppress":true,
@@ -328,7 +328,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         let key = key.trim();
         if key.is_empty() {
-            return Ok(json!({"suppress":false}));
+            return malformed_tool_retry(ready);
         }
         return Ok(json!({
             "suppress":true,
@@ -344,7 +344,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         }
         let command = command.trim();
         if command.is_empty() {
-            return Ok(json!({"suppress":false}));
+            return malformed_tool_retry(ready);
         }
         return Ok(json!({
             "suppress":true,
@@ -774,5 +774,15 @@ mod tests {
         assert!(raw.contains("substantially equivalent checks"));
         assert!(raw.contains("short, purposeful sequence"));
         assert!(raw.contains("emergency safety ceiling, not a target"));
+    }
+
+    #[test]
+    fn bootstrap_requires_strict_tool_call_output() {
+        let raw = include_str!("../bootstrap.md");
+        assert!(raw.contains("entire response MUST be exactly one valid, single-line !job command"));
+        assert!(raw.contains("Never combine a natural-language answer and a !job command"));
+        assert!(raw.contains("A response containing both prose and !job is invalid"));
+        assert!(raw.contains("Wrong example:"));
+        assert!(raw.contains("Correct example:"));
     }
 }
