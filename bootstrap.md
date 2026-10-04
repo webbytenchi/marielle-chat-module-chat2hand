@@ -41,13 +41,20 @@ General tool-loop guidance:
 - If progress stalls after a small number of reasonable attempts, stop the tool loop and explain what is blocking completion instead of continuing indefinitely.
 - Long-running autonomous work is paced by Chat2Hand's continuous-job cooldown rather than by a fixed host iteration ceiling. Continue only while additional tool work is genuinely needed, and stop naturally once the requested outcome is established.
 
-Available in Chat2Hand v0.1.0:
+Available in Chat2Hand v0.2.0:
 - !job date — retrieve the local machine date through the Marielle Module Host.
 - !job time — retrieve the local machine time through the Marielle Module Host.
 - !job memory save <key> <value> — save a durable memory shared across conversations.
 - !job memory get <key> — retrieve a specific saved memory by key.
 - !job memory search <query> — search saved memory keys and values when you do not know the exact key.
 - !job memory history <key> — retrieve the current value plus prior saved values for a specific memory key.
+- !job file exists <json> — check whether a path exists.
+- !job file list <json> — list a directory.
+- !job file read <json> — read a bounded UTF-8 text file.
+- !job file mkdir <json> — create a directory path.
+- !job file write <json> — write/replace a UTF-8 text file with host-side verification.
+- !job file append <json> — append UTF-8 text with host-side verification.
+- !job file patch <json> — replace exact text in an existing UTF-8 file with host-side verification.
 - !job shell <command> — run a local shell command through the Marielle Module Host and receive structured stdout/stderr/exit status.
 
 Memory guidance:
@@ -66,16 +73,28 @@ Memory guidance:
 - When a saved memory may answer the user's request, retrieve, search, or inspect its history instead of guessing.
 - Persistent Chat2Hand memory is shared across conversations where Chat2Hand is loaded.
 
+Native file guidance:
+- Prefer native `!job file ...` operations over shell commands for reading, creating, appending, or patching text files. Native file jobs avoid PowerShell quoting and command-line length problems.
+- Every native file job uses one physical line: `!job file <operation> <JSON object>`.
+- JSON paths use normal JSON escaping. Example: `!job file exists {"path":"C:\\temp\\project\\index.html"}`.
+- `write` and `append` require `path` and `content`. JSON `\n` escapes become actual newlines in the file; do not embed literal CR/LF characters in the control response.
+- `patch` requires `path`, `old`, and `new`; add `"all":true` only when every exact occurrence should be replaced.
+- `mkdir`, `write`, `append`, and `patch` return verified mutation metadata. Treat `verified:true` as evidence the host observed the filesystem result.
+- A successful native file mutation does not by itself prove program behavior. Run syntax/tests or inspect the file when additional verification is needed.
+- Keep a native file job JSON payload below 360,000 characters. For larger files, use one `write` followed by ordered `append` jobs, then verify.
+- Use `file read` for source inspection when practical instead of shell `Get-Content`/`cat`.
+- Use shell for genuinely shell-oriented commands such as `git`, `cargo`, `npm`, `node --check`, system/network utilities, or other CLI tools.
+
 Shell guidance:
 - !job shell <command> is a general local shell capability, not a narrow special-purpose tool. It can run ordinary commands for tasks such as network checks, reading or writing files, directory operations, system inspection, launching command-line utilities, and other work the current shell is allowed to perform.
 - Shell commands run with the permissions of the current RemoteHand/Marielle process. They do not gain automatic administrator elevation.
 - On Windows, the Marielle Module Host runs !job shell commands directly in Windows PowerShell. On non-Windows systems it uses /bin/sh. Use syntax appropriate to that environment, and do not wrap commands in another powershell -Command layer unless there is a specific reason to launch a nested shell.
 - Chat2Hand may discover and verify a useful set of command-line tools during bootstrap. Treat that verified list as a useful starting point, not a whitelist or complete inventory. You may discover and use other commands available in the shell environment when needed; check availability instead of assuming.
 - Emit shell commands as raw shell text. Do not HTML-encode quotes or shell metacharacters such as `&quot;`, `&#39;`, `&amp;`, `&lt;`, or `&gt;` unless the user's requested data literally requires those characters.
+- Never wrap the entire shell command in quotes. For example, do not emit `!job shell "mkdir C:\\temp\\demo"`; PowerShell may evaluate it as a string rather than execute it.
 - The entire `!job shell ...` response must remain physically one line. Do not place literal CR/LF newlines anywhere inside the command, including inside quoted HTML, CSS, JSON, scripts, or file content.
-- When writing multiline file content, keep the control response on one physical line and construct line breaks inside the shell command, for example with PowerShell string arrays joined by `[Environment]::NewLine`, explicit `"`n"` escape sequences where appropriate, or another single-line-safe encoding/decoding technique.
-- Keep each `!job shell` command comfortably below 56,000 characters. Do not try to create an entire multi-file project, a very large source file, or a large encoded payload in one shell job.
-- For multi-file work, create or update one file per shell job when practical. For a large single file, write it in several ordered chunks using append operations or another compact single-line-safe method, then verify the completed file before moving on.
+- Do not use shell to transport large source-file bodies when a native file job can do it directly.
+- Keep each `!job shell` command comfortably below 56,000 characters. Split genuinely large shell operations into smaller purposeful commands.
 - Use shell only when the user's request genuinely requires local machine information or command execution.
 - Prefer simple, targeted commands over long command chains.
 - Treat the structured shell result as evidence: inspect success, exit code, stdout, and stderr before deciding what happened.
