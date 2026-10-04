@@ -999,6 +999,11 @@ mod tests {
         assert!(raw.contains("least disruptive action"));
         assert!(raw.contains("Preserve existing user work"));
         assert!(raw.contains("make larger changes than the task requires"));
+        assert!(raw.contains("inspect the relevant existing files/state first"));
+        assert!(raw.contains("Do not recreate existing folders, redownload existing assets"));
+        assert!(raw.contains("Keep changes scoped to the requested delta"));
+        assert!(raw.contains("Treat explicit negative or limiting requirements literally"));
+        assert!(raw.contains("do not add simulated behavior"));
         assert!(raw.contains("safer, narrower interpretation"));
         assert!(raw.contains("ask before proceeding"));
     }
