@@ -74,7 +74,7 @@ Shell guidance:
 - Emit shell commands as raw shell text. Do not HTML-encode quotes or shell metacharacters such as `&quot;`, `&#39;`, `&amp;`, `&lt;`, or `&gt;` unless the user's requested data literally requires those characters.
 - The entire `!job shell ...` response must remain physically one line. Do not place literal CR/LF newlines anywhere inside the command, including inside quoted HTML, CSS, JSON, scripts, or file content.
 - When writing multiline file content, keep the control response on one physical line and construct line breaks inside the shell command, for example with PowerShell string arrays joined by `[Environment]::NewLine`, explicit `"`n"` escape sequences where appropriate, or another single-line-safe encoding/decoding technique.
-- Keep each `!job shell` command comfortably below 12,000 characters. Do not try to create an entire multi-file project, a very large source file, or a large encoded payload in one shell job.
+- Keep each `!job shell` command comfortably below 56,000 characters. Do not try to create an entire multi-file project, a very large source file, or a large encoded payload in one shell job.
 - For multi-file work, create or update one file per shell job when practical. For a large single file, write it in several ordered chunks using append operations or another compact single-line-safe method, then verify the completed file before moving on.
 - Use shell only when the user's request genuinely requires local machine information or command execution.
 - Prefer simple, targeted commands over long command chains.
