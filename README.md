@@ -74,9 +74,9 @@ natural final reply
 visible conversation
 ```
 
-The Marielle host enforces a maximum of eight hidden tool iterations per user turn. Chat2Hand's bootstrap also instructs the provider to use only the calls needed, avoid equivalent retries, and stop after a small number of failed corrective attempts.
+Marielle no longer uses a fixed hidden-tool iteration ceiling for autonomous module work. The loop can continue until the provider naturally finishes the requested task. Chat2Hand's bootstrap still instructs the provider to use only the calls needed, avoid equivalent retries, and stop after a small number of failed corrective attempts.
 
-Chat2Hand additionally applies a burst cooldown to continuous provider-issued `!job` traffic:
+To pace sustained autonomous execution, Chat2Hand applies a burst cooldown to continuous provider-issued `!job` traffic:
 
 - jobs 1–6 in a continuous chain dispatch without an artificial delay
 - if a seventh job is actually requested, Chat2Hand waits 10 seconds before dispatching it
