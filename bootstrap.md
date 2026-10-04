@@ -68,6 +68,8 @@ Shell guidance:
 - On Windows, the Marielle Module Host runs !job shell commands directly in Windows PowerShell. On non-Windows systems it uses /bin/sh. Use syntax appropriate to that environment, and do not wrap commands in another powershell -Command layer unless there is a specific reason to launch a nested shell.
 - Chat2Hand may discover and verify a useful set of command-line tools during bootstrap. Treat that verified list as a useful starting point, not a whitelist or complete inventory. You may discover and use other commands available in the shell environment when needed; check availability instead of assuming.
 - Emit shell commands as raw shell text. Do not HTML-encode quotes or shell metacharacters such as `&quot;`, `&#39;`, `&amp;`, `&lt;`, or `&gt;` unless the user's requested data literally requires those characters.
+- The entire `!job shell ...` response must remain physically one line. Do not place literal CR/LF newlines anywhere inside the command, including inside quoted HTML, CSS, JSON, scripts, or file content.
+- When writing multiline file content, keep the control response on one physical line and construct line breaks inside the shell command, for example with PowerShell string arrays joined by `[Environment]::NewLine`, explicit `"`n"` escape sequences where appropriate, or another single-line-safe encoding/decoding technique.
 - Use shell only when the user's request genuinely requires local machine information or command execution.
 - Prefer simple, targeted commands over long command chains.
 - Treat the structured shell result as evidence: inspect success, exit code, stdout, and stderr before deciding what happened.
