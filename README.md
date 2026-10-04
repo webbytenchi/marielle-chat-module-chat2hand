@@ -6,9 +6,9 @@ Repository: `webbytenchi/marielle-chat-module-chat2hand`
 
 ## Status
 
-**v0.1.0 is the initial release target.**
+**v0.2.0 development line.**
 
-Chat2Hand requires **Marielle Chat v0.2.0+** and **Marielle Module API v1**.
+Chat2Hand v0.2.0 requires **Marielle Chat v0.3.0+** and **Marielle Module API v2**.
 
 Chat2Hand extends Marielle through the generic Marielle Module Host. Tool-control traffic is intercepted in the backend so the normal conversation shows the user's messages and Marielle's natural replies rather than intermediate `!job` commands or structured tool results.
 
@@ -32,7 +32,7 @@ A successful bootstrap asks Marielle to reply exactly:
 Chat2Hand module loaded!
 ```
 
-## v0.1.0 provider commands
+## v0.2.0 provider commands
 
 Tool commands execute only when the **entire provider response** is one valid single-line command.
 
@@ -46,9 +46,21 @@ Tool commands execute only when the **entire provider response** is one valid si
 !job shell <command>
 ```
 
-`!job shell` is intentionally the general-purpose local capability. It can cover normal shell-driven file, system, network, utility, and command-line workflows without adding a separate Chat2Hand command for each utility.
+`!job shell` remains the general-purpose command-line capability, but text-file work now has a native file-job path so source code does not need to be transported through PowerShell quoting.
 
-On Windows, shell jobs are executed by Marielle's Module Host through Windows PowerShell. On non-Windows hosts, the current shell path is `/bin/sh`.
+Native file commands use one-line JSON payloads:
+
+```text
+!job file exists {"path":"C:\\temp\\project\\index.html"}
+!job file list {"path":"C:\\temp\\project"}
+!job file read {"path":"C:\\temp\\project\\app.js"}
+!job file mkdir {"path":"C:\\temp\\project"}
+!job file write {"path":"C:\\temp\\project\\app.js","content":"line 1\nline 2"}
+!job file append {"path":"C:\\temp\\project\\app.js","content":"\nmore"}
+!job file patch {"path":"C:\\temp\\project\\app.js","old":"before","new":"after"}
+```
+
+Write/append/patch mutations return host-side verification metadata. File payloads are bounded; large files should be written in ordered chunks. On Windows, shell jobs are still executed directly through Windows PowerShell. On non-Windows hosts, the current shell path is `/bin/sh`.
 
 ## Hidden tool loop
 
@@ -126,6 +138,8 @@ v0.1.0 requests:
 - `jobs.execute`
 - `memory.read`
 - `memory.write`
+- `files.read`
+- `files.write`
 
 It does **not** request `network.fetch`; network work can still be performed through the general shell capability when appropriate.
 
