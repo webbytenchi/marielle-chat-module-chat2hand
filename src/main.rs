@@ -18,6 +18,7 @@ const MAX_TEXT_CHARS: usize = 400_000;
 const CONTINUOUS_JOB_BURST_LIMIT: u32 = 6;
 const CONTINUOUS_JOB_COOLDOWN_SECS: u64 = 10;
 const THROTTLE_STATE_FILE: &str = ".chat2hand-throttle-state.json";
+#[cfg(not(test))]
 const PROVIDER_RETRY_STATE_FILE: &str = ".chat2hand-provider-retry-state.json";
 const PROVIDER_RETRY_ROUND_SECS: u64 = 10;
 const PROVIDER_RETRY_SAFETY_SECS: u64 = 10;
