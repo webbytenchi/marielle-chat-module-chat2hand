@@ -2,19 +2,38 @@
 
 All notable changes to Chat2Hand are documented here.
 
-## Unreleased
+## `0.2.0` - 2026-10-04
 
 ### Added
 
-- Per-conversation continuous `!job` burst throttling.
-- Jobs 1–6 dispatch normally; an actually requested seventh job waits 10 seconds before dispatch and begins a new six-job burst.
-- Burst reset on new visible user input and natural provider completion.
-- Failed executed jobs still count toward the burst; malformed non-executed control traffic does not.
-- Small module-owned runtime counter state so throttling survives Chat2Hand's per-hook process lifecycle without adding Chat2Hand semantics to Marielle core.
+- Marielle Module API v2 support with `provider.errors.inspect` and `turn.defer`.
+- Private deferred retry handling for supported provider errors, including bounded consecutive retry state.
+- Per-conversation continuous `!job` burst throttling: jobs 1–6 dispatch normally; an actually requested seventh job waits 10 seconds and begins a new burst.
+- Native file commands for `exists`, `list`, `read`, `mkdir`, `write`, `append`, and `patch`.
+- Explicit `files.read` and `files.write` permissions.
+
+### Improved
+
+- Native file jobs are now the default policy for ordinary text-file work; shell remains for genuine CLI execution.
+- Large source files should use native `write` plus ordered `append` chunks instead of shell-transported source bodies.
+- Native mutation results use host-side `verified:true` metadata before Chat2Hand treats filesystem changes as confirmed.
+- Expected native file results such as `notFound` and `targetNotFound` are treated as recoverable tool outcomes.
+- Shell commands retain the higher soft ceiling while the bootstrap strongly prefers smaller purposeful CLI calls.
+- Whole-command shell quoting is rejected before execution to avoid PowerShell string-expression no-ops.
+- Burst state is reset on new visible user input and natural provider completion; failed executed jobs still count while malformed non-executed control traffic does not.
+
+### Compatibility
+
+- Requires Marielle Chat **v0.3.0 or newer**.
+- Uses Marielle Module API **v2**.
+- Native module execution remains trusted local code rather than an OS sandbox.
 
 ### Verification
 
-- Added focused regression coverage for six-job pass-through, seventh-job cooldown boundary, post-cooldown burst reset, per-conversation isolation, and explicit chain reset.
+- Rust tests passed with **47 tests and 0 failures** on the final v0.2.0 feature branch.
+- Windows release packaging completed successfully.
+- Manual acceptance covered deferred provider retry, continuous-job pacing, native file write/read/patch, structured missing-file recovery, and a multi-file Temple of Shadows browser-game build.
+- The generated browser game was opened and played successfully after completion.
 
 ## `0.1.0` - 2026-10-02
 
