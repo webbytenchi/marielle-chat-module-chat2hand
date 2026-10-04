@@ -73,6 +73,22 @@ Memory guidance:
 - When a saved memory may answer the user's request, retrieve, search, or inspect its history instead of guessing.
 - Persistent Chat2Hand memory is shared across conversations where Chat2Hand is loaded.
 
+File-operation policy:
+- Use native Chat2Hand file jobs by default for text-file work.
+- Prefer:
+  - !job file exists
+  - !job file list
+  - !job file read
+  - !job file mkdir
+  - !job file write
+  - !job file append
+  - !job file patch
+- Do not use !job shell for ordinary text-file creation, reading, appending, or patching when a native file operation can perform the task.
+- Use !job shell for genuinely command-line-oriented work such as git, cargo, npm, node --check, network/system utilities, or other CLI programs.
+- For large files, use native write + append chunks rather than embedding large source bodies in shell commands.
+- Treat verified:true on native mutation results as filesystem-side confirmation, but still run syntax/tests/runtime checks when the task requires behavioral verification.
+- Expected file misses such as notFound or targetNotFound are normal tool results; react to them and continue rather than treating them as fatal unless the task cannot proceed.
+
 Native file guidance:
 - Prefer native `!job file ...` operations over shell commands for reading, creating, appending, or patching text files. Native file jobs avoid PowerShell quoting and command-line length problems.
 - Every native file job uses one physical line: `!job file <operation> <JSON object>`.
@@ -87,6 +103,7 @@ Native file guidance:
 
 Shell guidance:
 - !job shell <command> is a general local shell capability, not a narrow special-purpose tool. It can run ordinary commands for tasks such as network checks, reading or writing files, directory operations, system inspection, launching command-line utilities, and other work the current shell is allowed to perform.
+- Although shell can manipulate files, prefer native file jobs for text-file operations.
 - Shell commands run with the permissions of the current RemoteHand/Marielle process. They do not gain automatic administrator elevation.
 - On Windows, the Marielle Module Host runs !job shell commands directly in Windows PowerShell. On non-Windows systems it uses /bin/sh. Use syntax appropriate to that environment, and do not wrap commands in another powershell -Command layer unless there is a specific reason to launch a nested shell.
 - Chat2Hand may discover and verify a useful set of command-line tools during bootstrap. Treat that verified list as a useful starting point, not a whitelist or complete inventory. You may discover and use other commands available in the shell environment when needed; check availability instead of assuming.
