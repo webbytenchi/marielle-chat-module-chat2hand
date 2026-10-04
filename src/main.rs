@@ -15,6 +15,7 @@ const MODULE_VERSION: &str = "0.2.0";
 const MODULE_API_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
+const MAX_SHELL_COMMAND_CHARS: usize = 12_000;
 const CONTINUOUS_JOB_BURST_LIMIT: u32 = 6;
 const CONTINUOUS_JOB_COOLDOWN_SECS: u64 = 10;
 const THROTTLE_STATE_FILE: &str = ".chat2hand-throttle-state.json";
@@ -599,6 +600,16 @@ fn multiline_tool_retry(ready: &HostReady) -> Result<Value, String> {
     }))
 }
 
+fn oversized_shell_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover oversized shell output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous !job shell command was too large for the Marielle shell-job contract and was not executed. Continue the same task, but split the work into smaller sequential shell jobs. Keep each !job shell command comfortably below 12000 characters. For multi-file projects, create or update one file at a time. For a large single file, write it in several ordered chunks using safe append operations or another compact single-line encoding approach, verifying the file when practical. Do not repeat the oversized command. Respond now with exactly one smaller valid single-line !job command and nothing else."
+    }))
+}
+
 fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "responses.intercept") {
         return Err("Chat2Hand requires responses.intercept".to_string());
@@ -710,6 +721,9 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         let command = command.trim();
         if command.is_empty() {
             return malformed_tool_retry(ready);
+        }
+        if command.chars().count() > MAX_SHELL_COMMAND_CHARS {
+            return oversized_shell_retry(ready);
         }
         return throttled_job_response(
             params,
@@ -1081,6 +1095,37 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], true);
         assert!(result["continuationText"].is_string());
+    }
+
+    #[test]
+    fn oversized_shell_command_is_suppressed_for_smaller_retry() {
+        let command = "x".repeat(MAX_SHELL_COMMAND_CHARS + 1);
+        let result = before_response_commit(
+            &json!({"text":format!("!job shell {command}")}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
+        let continuation = result["continuationText"].as_str().unwrap();
+        assert!(continuation.contains("too large"));
+        assert!(continuation.contains("smaller sequential shell jobs"));
+        assert!(continuation.contains("12000"));
+    }
+
+    #[test]
+    fn shell_command_at_limit_is_still_executable() {
+        let command = "x".repeat(MAX_SHELL_COMMAND_CHARS);
+        let result = before_response_commit(
+            &json!({"text":format!("!job shell {command}")}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(
+            result["jobRequest"]["command"].as_str().unwrap().chars().count(),
+            MAX_SHELL_COMMAND_CHARS
+        );
     }
 
     #[test]
