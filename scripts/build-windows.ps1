@@ -4,7 +4,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $sourceExe = Join-Path $repo "target\release\chat2hand.exe"
 $stageDir = Join-Path $repo "dist\marielle-chat-module-chat2hand"
 $stageBinDir = Join-Path $stageDir "bin\windows-x86_64"
-$zipPath = Join-Path $repo "dist\marielle-chat-module-chat2hand-v0.1.0.zip"
+$moduleVersion = (Get-Content (Join-Path $repo "module.json") -Raw | ConvertFrom-Json).version
+$zipPath = Join-Path $repo ("dist\marielle-chat-module-chat2hand-v{0}.zip" -f $moduleVersion)
 
 Write-Host "Building Chat2Hand module (release)..."
 Push-Location $repo
