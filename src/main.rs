@@ -393,6 +393,16 @@ fn malformed_tool_retry(ready: &HostReady) -> Result<Value, String> {
     }))
 }
 
+fn multiline_tool_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover multiline tool output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous !job command was rejected because it contained literal CR/LF newlines. The entire Chat2Hand control response must be one physical line. Do not use PowerShell here-strings (@' ... '@ or @\" ... \"@) inside !job responses. For multiline file content, use one single-line command such as [System.IO.File]::WriteAllText('C:\\path\\file.txt', ('line 1','line 2','line 3' -join [Environment]::NewLine)) or another single-line-safe encoding/decoding method. Retry the same intended operation now with exactly one valid single-line !job command and nothing else."
+    }))
+}
+
 fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "responses.intercept") {
         return Err("Chat2Hand requires responses.intercept".to_string());
@@ -405,7 +415,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         .trim();
 
     if text.contains("!job ") && (text.contains('\n') || text.contains('\r')) {
-        return malformed_tool_retry(ready);
+        return multiline_tool_retry(ready);
     }
 
     let simple_job = match text {
@@ -904,6 +914,11 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], true);
         assert!(result.get("jobRequest").is_none());
+        let continuation = result["continuationText"].as_str().unwrap();
+        assert!(continuation.contains("literal CR/LF newlines"));
+        assert!(continuation.contains("Do not use PowerShell here-strings"));
+        assert!(continuation.contains("[Environment]::NewLine"));
+        assert!(continuation.contains("Retry the same intended operation now"));
     }
 
     #[test]
