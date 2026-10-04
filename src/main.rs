@@ -16,6 +16,7 @@ const MODULE_API_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
 const MAX_SHELL_COMMAND_CHARS: usize = 56_000;
+const MAX_FILE_JOB_JSON_CHARS: usize = 360_000;
 const CONTINUOUS_JOB_BURST_LIMIT: u32 = 6;
 const CONTINUOUS_JOB_COOLDOWN_SECS: u64 = 10;
 const THROTTLE_STATE_FILE: &str = ".chat2hand-throttle-state.json";
@@ -600,6 +601,87 @@ fn multiline_tool_retry(ready: &HostReady) -> Result<Value, String> {
     }))
 }
 
+fn quoted_shell_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover quoted shell output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous !job shell command wrapped the entire shell program in quotes, so PowerShell may treat it as a string instead of executing it. Retry the same operation with raw shell text after !job shell and no outer command-wide quotes. Do not wrap the command in powershell -Command unless launching a nested shell is genuinely required. Respond with exactly one corrected single-line !job command and nothing else."
+    }))
+}
+
+fn malformed_file_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover malformed file output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous native file job was malformed and was not executed. Use exactly: !job file <operation> <single-line JSON object>. Supported operations are exists, list, read, mkdir, write, append, and patch. The JSON must contain path; write/append also require content; patch requires old and new and may include all:true. Escape JSON backslashes and quotes normally. Do not use shell quoting around the whole command. Retry now with exactly one valid single-line !job command and nothing else."
+    }))
+}
+
+fn oversized_file_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover oversized file output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous native file job was too large and was not executed. Keep the JSON payload below 360000 characters. For a large file, use !job file write for the first chunk followed by !job file append for additional chunks, then verify with !job file read or another appropriate check. Retry with exactly one smaller valid single-line !job command and nothing else."
+    }))
+}
+
+fn parse_file_job(
+    params: &Value,
+    ready: &HostReady,
+    operation: &str,
+    raw_json: &str,
+) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") || !has_permission(ready, "jobs.execute") {
+        return Err("Chat2Hand file job permissions are unavailable".to_string());
+    }
+
+    let needs_read = matches!(operation, "exists" | "list" | "read" | "patch");
+    let needs_write = matches!(operation, "mkdir" | "write" | "append" | "patch");
+    if needs_read && !has_permission(ready, "files.read") {
+        return Err("Chat2Hand requires files.read".to_string());
+    }
+    if needs_write && !has_permission(ready, "files.write") {
+        return Err("Chat2Hand requires files.write".to_string());
+    }
+    if !needs_read && !needs_write {
+        return malformed_file_retry(ready);
+    }
+
+    if raw_json.chars().count() > MAX_FILE_JOB_JSON_CHARS {
+        return oversized_file_retry(ready);
+    }
+    let mut payload: Value = match serde_json::from_str(raw_json) {
+        Ok(Value::Object(map)) => Value::Object(map),
+        _ => return malformed_file_retry(ready),
+    };
+    let Some(path) = payload.get("path").and_then(Value::as_str) else {
+        return malformed_file_retry(ready);
+    };
+    if path.trim().is_empty() {
+        return malformed_file_retry(ready);
+    }
+    if matches!(operation, "write" | "append")
+        && payload.get("content").and_then(Value::as_str).is_none()
+    {
+        return malformed_file_retry(ready);
+    }
+    if operation == "patch"
+        && (payload.get("old").and_then(Value::as_str).is_none()
+            || payload.get("new").and_then(Value::as_str).is_none())
+    {
+        return malformed_file_retry(ready);
+    }
+    payload["kind"] = json!("file");
+    payload["operation"] = json!(operation);
+    throttled_job_response(params, payload)
+}
+
 fn oversized_shell_retry(ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "provider.continue") {
         return Err("Chat2Hand requires provider.continue to recover oversized shell output".to_string());
@@ -712,6 +794,16 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         );
     }
 
+    if let Some(rest) = text.strip_prefix("!job file ") {
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let operation = parts.next().unwrap_or("").trim();
+        let raw_json = parts.next().unwrap_or("").trim();
+        if operation.is_empty() || raw_json.is_empty() {
+            return malformed_file_retry(ready);
+        }
+        return parse_file_job(params, ready, operation, raw_json);
+    }
+
     if let Some(command) = text.strip_prefix("!job shell ") {
         if !has_permission(ready, "provider.continue")
             || !has_permission(ready, "jobs.execute")
@@ -721,6 +813,12 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         let command = command.trim();
         if command.is_empty() {
             return malformed_tool_retry(ready);
+        }
+        if command.len() >= 2
+            && ((command.starts_with('"') && command.ends_with('"'))
+                || (command.starts_with('\'') && command.ends_with('\'')))
+        {
+            return quoted_shell_retry(ready);
         }
         if command.chars().count() > MAX_SHELL_COMMAND_CHARS {
             return oversized_shell_retry(ready);
@@ -829,6 +927,8 @@ mod tests {
                 "jobs.execute".to_string(),
                 "memory.read".to_string(),
                 "memory.write".to_string(),
+                "files.read".to_string(),
+                "files.write".to_string(),
             ],
         }
     }
@@ -1126,6 +1226,67 @@ mod tests {
             result["jobRequest"]["command"].as_str().unwrap().chars().count(),
             MAX_SHELL_COMMAND_CHARS
         );
+    }
+
+    #[test]
+    fn native_file_write_parses_json_without_shell_quoting() {
+        let result = before_response_commit(
+            &json!({
+                "text":"!job file write {\"path\":\"C:\\\\temp\\\\demo.txt\",\"content\":\"alpha\\nbeta\"}"
+            }),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert_eq!(result["jobRequest"]["kind"], "file");
+        assert_eq!(result["jobRequest"]["operation"], "write");
+        assert_eq!(result["jobRequest"]["path"], "C:\\temp\\demo.txt");
+        assert_eq!(result["jobRequest"]["content"], "alpha\nbeta");
+    }
+
+    #[test]
+    fn native_file_patch_requires_read_and_write_permissions() {
+        let result = before_response_commit(
+            &json!({
+                "text":"!job file patch {\"path\":\"C:\\\\temp\\\\demo.txt\",\"old\":\"alpha\",\"new\":\"omega\"}"
+            }),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["jobRequest"]["kind"], "file");
+        assert_eq!(result["jobRequest"]["operation"], "patch");
+        assert_eq!(result["jobRequest"]["old"], "alpha");
+        assert_eq!(result["jobRequest"]["new"], "omega");
+    }
+
+    #[test]
+    fn malformed_native_file_job_is_suppressed_for_retry() {
+        let result = before_response_commit(
+            &json!({"text":"!job file write not-json"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result["continuationText"]
+            .as_str()
+            .unwrap()
+            .contains("native file job was malformed"));
+    }
+
+    #[test]
+    fn whole_command_shell_quotes_are_rejected_before_execution() {
+        let result = before_response_commit(
+            &json!({"text":"!job shell \"mkdir C:\\temp\\demo\""}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result["continuationText"]
+            .as_str()
+            .unwrap()
+            .contains("wrapped the entire shell program in quotes"));
     }
 
     #[test]
