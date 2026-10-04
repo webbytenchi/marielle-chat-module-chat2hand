@@ -1,9 +1,9 @@
-# Chat2Hand v0.1.0 Design
+# Chat2Hand v0.2.0 Design
 
 **Repository:** `webbytenchi/marielle-chat-module-chat2hand`  
-**Status:** v0.1.0 release design  
-**Host:** Marielle Chat v0.2.0+  
-**Module API:** v1
+**Status:** v0.2.0 release design  
+**Host:** Marielle Chat v0.3.0+  
+**Module API:** v2
 
 ## Purpose
 
@@ -68,7 +68,7 @@ The discovered list is informative, not a whitelist. The provider may check and 
 
 ## Provider control grammar
 
-v0.1.0 supports:
+v0.2.0 supports:
 
 ```text
 !job date
@@ -77,12 +77,19 @@ v0.1.0 supports:
 !job memory get <key>
 !job memory search <query>
 !job memory history <key>
+!job file exists <json>
+!job file list <json>
+!job file read <json>
+!job file mkdir <json>
+!job file write <json>
+!job file append <json>
+!job file patch <json>
 !job shell <command>
 ```
 
-There is no separate `curl`, file, ping, git, process, or similar command in v0.1.0. Those workflows normally belong under the general `!job shell` capability.
+Native text-file work uses the dedicated file-job path so source bodies do not need to travel through shell quoting. Git, cargo, npm, syntax checks, networking/system utilities, and other genuine CLI workflows remain under `!job shell`.
 
-`!chat2hand off` is not implemented in v0.1.0.
+`!chat2hand off` is not implemented in v0.2.0.
 
 ## Exact-match execution rule
 
@@ -179,12 +186,16 @@ messages.inspect
 messages.transform
 responses.intercept
 provider.continue
+provider.errors.inspect
+turn.defer
 jobs.execute
 memory.read
 memory.write
+files.read
+files.write
 ```
 
-No `network.fetch` permission is requested in v0.1.0.
+No `network.fetch` permission is requested in v0.2.0.
 
 ## Responsibility boundaries
 
@@ -205,8 +216,8 @@ Owns:
 - generic Module Host and Module API
 - module install/enable/disable/remove
 - permission enforcement
-- generic shell/date/time/HTTP/memory jobs
-- hidden continuation loop
+- generic shell/date/time/HTTP/memory/file jobs
+- backend-owned hidden continuation loop and deferred callbacks
 - module activity/timing/debug-trace surfaces
 
 ### Chat2Hand
@@ -219,7 +230,7 @@ Owns:
 - `!job` command grammar
 - exact-match execution policy
 - malformed-control recovery
-- shell/memory usage guidance
+- native-file/shell/memory usage guidance
 - action restraint and tool-loop discipline
 
 ## Known limitations
