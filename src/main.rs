@@ -902,7 +902,9 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], true);
         assert!(result.get("jobRequest").is_none());
-        assert!(result["continuationText"].as_str().unwrap().contains("Retry now"));
+        let continuation = result["continuationText"].as_str().unwrap();
+        assert!(continuation.contains("literal CR/LF newlines"));
+        assert!(continuation.contains("Retry the same intended operation now"));
     }
 
     #[test]
