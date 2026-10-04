@@ -133,6 +133,10 @@ The bootstrap instructs the provider to:
 
 Marielle's Module Host currently caps the hidden loop at eight iterations per user turn.
 
+Chat2Hand also owns a continuous-job burst throttle. Per conversation, the first six valid executable `!job` commands dispatch immediately. If the provider actually requests a seventh continuous job, Chat2Hand waits ten seconds before returning that job request to the host, then starts a new six-job burst beginning with that seventh job. The counter is reset by a new visible user message or by a natural provider response that ends the hidden tool chain. Hidden provider continuations remain part of the same chain, and an executed job counts even if the host later reports that the job failed.
+
+Because Marielle launches a fresh module process for each hook call, Chat2Hand persists only this small mechanical burst counter in its installed module directory. The state is per conversation and is removed when the chain resets. It contains no message content, commands, job results, credentials, or semantic state.
+
 ## Shell semantics
 
 `!job shell <command>` is a general local capability.
