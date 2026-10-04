@@ -11,13 +11,18 @@ use std::thread;
 use std::time::Duration;
 
 const MODULE_ID: &str = "chat2hand";
-const MODULE_VERSION: &str = "0.1.0";
-const MODULE_API_VERSION: u32 = 1;
+const MODULE_VERSION: &str = "0.2.0";
+const MODULE_API_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
 const CONTINUOUS_JOB_BURST_LIMIT: u32 = 6;
 const CONTINUOUS_JOB_COOLDOWN_SECS: u64 = 10;
 const THROTTLE_STATE_FILE: &str = ".chat2hand-throttle-state.json";
+const PROVIDER_RETRY_STATE_FILE: &str = ".chat2hand-provider-retry-state.json";
+const PROVIDER_RETRY_ROUND_SECS: u64 = 10;
+const PROVIDER_RETRY_SAFETY_SECS: u64 = 10;
+const MAX_PROVIDER_RETRIES: u32 = 3;
+const PROVIDER_RETRY_NUDGE: &str = "The provider retry delay has elapsed. Resume the interrupted task from the current state. Reuse work already completed, continue with the next necessary step, and do not repeat completed work.";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +109,36 @@ fn has_permission(ready: &HostReady, permission: &str) -> bool {
 struct JobThrottleState {
     #[serde(default)]
     conversation_counts: HashMap<String, u32>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderRetryState {
+    #[serde(default)]
+    conversation_counts: HashMap<String, u32>,
+}
+
+impl ProviderRetryState {
+    fn reset(&mut self, conversation_id: &str) {
+        self.conversation_counts.remove(conversation_id);
+    }
+
+    fn record_retry(&mut self, conversation_id: &str) -> u32 {
+        let count = self
+            .conversation_counts
+            .entry(conversation_id.to_string())
+            .or_insert(0);
+        *count = count.saturating_add(1);
+        *count
+    }
+
+    #[cfg(test)]
+    fn count(&self, conversation_id: &str) -> u32 {
+        self.conversation_counts
+            .get(conversation_id)
+            .copied()
+            .unwrap_or(0)
+    }
 }
 
 impl JobThrottleState {
@@ -239,6 +274,165 @@ fn apply_job_throttle(_params: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn provider_retry_seconds(message: &str) -> Option<f64> {
+    if !message.contains("429") {
+        return None;
+    }
+    let marker = "Please retry in ";
+    let start = message.find(marker)? + marker.len();
+    let value = message[start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+        .collect::<String>();
+    if value.is_empty() {
+        return None;
+    }
+    let seconds = value.parse::<f64>().ok()?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    Some(seconds)
+}
+
+fn provider_retry_delay_secs(message: &str) -> Option<u64> {
+    let requested = provider_retry_seconds(message)?;
+    let rounded = (requested / PROVIDER_RETRY_ROUND_SECS as f64).ceil()
+        * PROVIDER_RETRY_ROUND_SECS as f64;
+    Some((rounded as u64).saturating_add(PROVIDER_RETRY_SAFETY_SECS))
+}
+
+#[cfg(not(test))]
+fn provider_retry_state_path() -> Result<PathBuf, String> {
+    std::env::current_dir()
+        .map(|directory| directory.join(PROVIDER_RETRY_STATE_FILE))
+        .map_err(|error| format!("cannot locate Chat2Hand provider retry state directory: {error}"))
+}
+
+#[cfg(not(test))]
+fn load_provider_retry_state() -> Result<ProviderRetryState, String> {
+    let path = provider_retry_state_path()?;
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(ProviderRetryState::default())
+        }
+        Err(error) => {
+            return Err(format!(
+                "cannot read Chat2Hand provider retry state {}: {error}",
+                path.display()
+            ))
+        }
+    };
+    match serde_json::from_str(&raw) {
+        Ok(state) => Ok(state),
+        Err(_) => {
+            let _ = fs::remove_file(&path);
+            Ok(ProviderRetryState::default())
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn save_provider_retry_state(state: &ProviderRetryState) -> Result<(), String> {
+    let path = provider_retry_state_path()?;
+    if state.conversation_counts.is_empty() {
+        match fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "cannot clear Chat2Hand provider retry state {}: {error}",
+                    path.display()
+                ))
+            }
+        }
+    }
+    let payload = serde_json::to_vec(state)
+        .map_err(|error| format!("cannot serialize Chat2Hand provider retry state: {error}"))?;
+    fs::write(&path, payload).map_err(|error| {
+        format!(
+            "cannot write Chat2Hand provider retry state {}: {error}",
+            path.display()
+        )
+    })
+}
+
+#[cfg(not(test))]
+fn reset_provider_retry(params: &Value) -> Result<(), String> {
+    let Some(conversation_id) = conversation_id(params) else {
+        return Ok(());
+    };
+    let mut state = load_provider_retry_state()?;
+    if state.conversation_counts.contains_key(conversation_id) {
+        state.reset(conversation_id);
+        save_provider_retry_state(&state)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn reset_provider_retry(_params: &Value) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn record_provider_retry(params: &Value) -> Result<u32, String> {
+    let conversation_id = conversation_id(params)
+        .ok_or_else(|| "provider error did not include a conversation id".to_string())?;
+    let mut state = load_provider_retry_state()?;
+    let count = state.record_retry(conversation_id);
+    save_provider_retry_state(&state)?;
+    Ok(count)
+}
+
+#[cfg(test)]
+fn record_provider_retry(_params: &Value) -> Result<u32, String> {
+    Ok(1)
+}
+
+fn provider_error(params: &Value, ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.errors.inspect") {
+        return Err("Chat2Hand requires provider.errors.inspect".to_string());
+    }
+    let message = params
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(delay_secs) = provider_retry_delay_secs(message) else {
+        return Ok(json!({"handled":false}));
+    };
+    if !has_permission(ready, "turn.defer") || !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand provider retry permissions are unavailable".to_string());
+    }
+    let retry = record_provider_retry(params)?;
+    if retry > MAX_PROVIDER_RETRIES {
+        return Ok(json!({"handled":false}));
+    }
+    Ok(json!({
+        "handled":true,
+        "deferMs":delay_secs.saturating_mul(1000),
+        "continuationToken":format!("provider-retry:{retry}"),
+        "statusText":format!("Provider rate limited — resuming in {delay_secs}s…")
+    }))
+}
+
+fn deferred_turn(params: &Value, ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "turn.defer") || !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand deferred continuation permissions are unavailable".to_string());
+    }
+    let token = params
+        .get("continuationToken")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !token.starts_with("provider-retry:") {
+        return Ok(json!({"continueProvider":false}));
+    }
+    Ok(json!({
+        "continueProvider":true,
+        "continuationText":PROVIDER_RETRY_NUDGE
+    }))
+}
+
 fn throttled_job_response(params: &Value, job_request: Value) -> Result<Value, String> {
     apply_job_throttle(params)?;
     Ok(json!({
@@ -356,6 +550,7 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
     }
 
     reset_job_burst(params)?;
+    reset_provider_retry(params)?;
 
     let text = params
         .get("text")
@@ -407,6 +602,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
     if !has_permission(ready, "responses.intercept") {
         return Err("Chat2Hand requires responses.intercept".to_string());
     }
+    reset_provider_retry(params)?;
 
     let text = params
         .get("text")
@@ -533,6 +729,8 @@ fn dispatch(request: &HostRequest, ready: &HostReady) -> Result<Value, String> {
     match request.method.as_str() {
         "messages.before_send" => before_send(&request.params, ready),
         "responses.before_commit" => before_response_commit(&request.params, ready),
+        "provider.error" => provider_error(&request.params, ready),
+        "turn.deferred" => deferred_turn(&request.params, ready),
         method => Err(format!("unsupported Chat2Hand method: {method}")),
     }
 }
@@ -611,6 +809,8 @@ mod tests {
                 "messages.transform".to_string(),
                 "responses.intercept".to_string(),
                 "provider.continue".to_string(),
+                "provider.errors.inspect".to_string(),
+                "turn.defer".to_string(),
                 "jobs.execute".to_string(),
                 "memory.read".to_string(),
                 "memory.write".to_string(),
@@ -966,6 +1166,63 @@ mod tests {
         assert_eq!(state.count("conversation-a"), 0);
         assert!(!state.record_job("conversation-a"));
         assert_eq!(state.count("conversation-a"), 1);
+    }
+
+    #[test]
+    fn provider_retry_delay_rounds_up_and_adds_safety_buffer() {
+        let message = "Gemini API 429 Too Many Requests: Please retry in 40.504965726s.";
+        assert_eq!(provider_retry_seconds(message), Some(40.504965726));
+        assert_eq!(provider_retry_delay_secs(message), Some(60));
+        assert_eq!(
+            provider_retry_delay_secs("Gemini API 429: Please retry in 3.2s."),
+            Some(20)
+        );
+        assert_eq!(
+            provider_retry_delay_secs("Gemini API 429: Please retry in 60s."),
+            Some(70)
+        );
+    }
+
+    #[test]
+    fn provider_retry_ignores_unhandled_errors() {
+        assert_eq!(provider_retry_delay_secs("Gemini API 500 Internal Server Error"), None);
+        assert_eq!(provider_retry_delay_secs("Gemini API 429 Too Many Requests"), None);
+    }
+
+    #[test]
+    fn provider_retry_state_counts_and_resets() {
+        let mut state = ProviderRetryState::default();
+        assert_eq!(state.record_retry("conversation-a"), 1);
+        assert_eq!(state.record_retry("conversation-a"), 2);
+        assert_eq!(state.count("conversation-a"), 2);
+        state.reset("conversation-a");
+        assert_eq!(state.count("conversation-a"), 0);
+    }
+
+    #[test]
+    fn provider_error_requests_private_deferred_callback() {
+        let result = provider_error(
+            &json!({
+                "conversationId":"conversation-a",
+                "message":"Gemini API 429 Too Many Requests: Please retry in 40.504965726s."
+            }),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["handled"], true);
+        assert_eq!(result["deferMs"], 60_000);
+        assert_eq!(result["continuationToken"], "provider-retry:1");
+    }
+
+    #[test]
+    fn deferred_provider_retry_requests_hidden_continuation() {
+        let result = deferred_turn(
+            &json!({"continuationToken":"provider-retry:1"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["continueProvider"], true);
+        assert_eq!(result["continuationText"], PROVIDER_RETRY_NUDGE);
     }
 
     #[test]
