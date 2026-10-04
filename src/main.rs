@@ -3,8 +3,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
+#[cfg(not(test))]
 use std::path::PathBuf;
+#[cfg(not(test))]
 use std::thread;
+#[cfg(not(test))]
 use std::time::Duration;
 
 const MODULE_ID: &str = "chat2hand";
@@ -132,6 +135,7 @@ impl JobThrottleState {
     }
 }
 
+#[cfg(not(test))]
 fn conversation_id(params: &Value) -> Option<&str> {
     params
         .get("conversationId")
