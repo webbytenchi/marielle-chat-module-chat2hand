@@ -968,6 +968,15 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_requires_single_line_shell_file_writes() {
+        let raw = include_str!("../bootstrap.md");
+        assert!(raw.contains("must remain physically one line"));
+        assert!(raw.contains("Do not place literal CR/LF newlines"));
+        assert!(raw.contains("[Environment]::NewLine"));
+        assert!(raw.contains("single-line-safe encoding/decoding technique"));
+    }
+
+    #[test]
     fn bootstrap_requires_general_operator_restraint() {
         let raw = include_str!("../bootstrap.md");
         assert!(raw.contains("least disruptive action"));
