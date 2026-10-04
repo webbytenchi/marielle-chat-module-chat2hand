@@ -1,13 +1,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
+use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
 
 const MODULE_ID: &str = "chat2hand";
 const MODULE_VERSION: &str = "0.1.0";
 const MODULE_API_VERSION: u32 = 1;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
+const CONTINUOUS_JOB_BURST_LIMIT: u32 = 6;
+const CONTINUOUS_JOB_COOLDOWN_SECS: u64 = 10;
+const THROTTLE_STATE_FILE: &str = ".chat2hand-throttle-state.json";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +94,152 @@ fn has_permission(ready: &HostReady, permission: &str) -> bool {
         .granted_permissions
         .iter()
         .any(|granted| granted == permission)
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JobThrottleState {
+    #[serde(default)]
+    conversation_counts: HashMap<String, u32>,
+}
+
+impl JobThrottleState {
+    fn reset(&mut self, conversation_id: &str) {
+        self.conversation_counts.remove(conversation_id);
+    }
+
+    fn record_job(&mut self, conversation_id: &str) -> bool {
+        let count = self
+            .conversation_counts
+            .entry(conversation_id.to_string())
+            .or_insert(0);
+
+        if *count >= CONTINUOUS_JOB_BURST_LIMIT {
+            *count = 1;
+            true
+        } else {
+            *count += 1;
+            false
+        }
+    }
+
+    #[cfg(test)]
+    fn count(&self, conversation_id: &str) -> u32 {
+        self.conversation_counts
+            .get(conversation_id)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+fn conversation_id(params: &Value) -> Option<&str> {
+    params
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+#[cfg(not(test))]
+fn throttle_state_path() -> Result<PathBuf, String> {
+    std::env::current_dir()
+        .map(|directory| directory.join(THROTTLE_STATE_FILE))
+        .map_err(|error| format!("cannot locate Chat2Hand throttle state directory: {error}"))
+}
+
+#[cfg(not(test))]
+fn load_throttle_state() -> Result<JobThrottleState, String> {
+    let path = throttle_state_path()?;
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(JobThrottleState::default())
+        }
+        Err(error) => {
+            return Err(format!(
+                "cannot read Chat2Hand throttle state {}: {error}",
+                path.display()
+            ))
+        }
+    };
+
+    serde_json::from_str(&raw).map_err(|error| {
+        format!(
+            "cannot parse Chat2Hand throttle state {}: {error}",
+            path.display()
+        )
+    })
+}
+
+#[cfg(not(test))]
+fn save_throttle_state(state: &JobThrottleState) -> Result<(), String> {
+    let path = throttle_state_path()?;
+    if state.conversation_counts.is_empty() {
+        match fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "cannot clear Chat2Hand throttle state {}: {error}",
+                    path.display()
+                ))
+            }
+        }
+    }
+
+    let payload = serde_json::to_vec(state)
+        .map_err(|error| format!("cannot serialize Chat2Hand throttle state: {error}"))?;
+    fs::write(&path, payload).map_err(|error| {
+        format!(
+            "cannot write Chat2Hand throttle state {}: {error}",
+            path.display()
+        )
+    })
+}
+
+#[cfg(not(test))]
+fn reset_job_burst(params: &Value) -> Result<(), String> {
+    let Some(conversation_id) = conversation_id(params) else {
+        return Ok(());
+    };
+    let mut state = load_throttle_state()?;
+    if state.conversation_counts.contains_key(conversation_id) {
+        state.reset(conversation_id);
+        save_throttle_state(&state)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn reset_job_burst(_params: &Value) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn apply_job_throttle(params: &Value) -> Result<(), String> {
+    let Some(conversation_id) = conversation_id(params) else {
+        return Ok(());
+    };
+    let mut state = load_throttle_state()?;
+    let cooldown = state.record_job(conversation_id);
+    save_throttle_state(&state)?;
+    if cooldown {
+        thread::sleep(Duration::from_secs(CONTINUOUS_JOB_COOLDOWN_SECS));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn apply_job_throttle(_params: &Value) -> Result<(), String> {
+    Ok(())
+}
+
+fn throttled_job_response(params: &Value, job_request: Value) -> Result<Value, String> {
+    apply_job_throttle(params)?;
+    Ok(json!({
+        "suppress":true,
+        "jobRequest":job_request
+    }))
 }
 
 #[cfg(windows)]
@@ -196,6 +349,9 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "messages.inspect") {
         return Err("Chat2Hand requires messages.inspect".to_string());
     }
+
+    reset_job_burst(params)?;
+
     let text = params
         .get("text")
         .and_then(Value::as_str)
@@ -260,10 +416,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if !has_permission(ready, "jobs.execute") {
             return Err("Chat2Hand requires jobs.execute".to_string());
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":job_request
-        }));
+        return throttled_job_response(params, job_request);
     }
 
     if let Some(rest) = text.strip_prefix("!job memory save ") {
@@ -279,10 +432,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if key.is_empty() || value.is_empty() {
             return malformed_tool_retry(ready);
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":{"kind":"memory","operation":"save","key":key,"value":value}
-        }));
+        return throttled_job_response(
+            params,
+            json!({"kind":"memory","operation":"save","key":key,"value":value}),
+        );
     }
 
     if let Some(key) = text.strip_prefix("!job memory get ") {
@@ -296,10 +449,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if key.is_empty() {
             return malformed_tool_retry(ready);
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":{"kind":"memory","operation":"get","key":key}
-        }));
+        return throttled_job_response(
+            params,
+            json!({"kind":"memory","operation":"get","key":key}),
+        );
     }
 
     if let Some(query) = text.strip_prefix("!job memory search ") {
@@ -313,10 +466,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if query.is_empty() {
             return malformed_tool_retry(ready);
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":{"kind":"memory","operation":"search","query":query}
-        }));
+        return throttled_job_response(
+            params,
+            json!({"kind":"memory","operation":"search","query":query}),
+        );
     }
 
     if let Some(key) = text.strip_prefix("!job memory history ") {
@@ -330,10 +483,10 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if key.is_empty() {
             return malformed_tool_retry(ready);
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":{"kind":"memory","operation":"history","key":key}
-        }));
+        return throttled_job_response(
+            params,
+            json!({"kind":"memory","operation":"history","key":key}),
+        );
     }
 
     if let Some(command) = text.strip_prefix("!job shell ") {
@@ -346,16 +499,17 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         if command.is_empty() {
             return malformed_tool_retry(ready);
         }
-        return Ok(json!({
-            "suppress":true,
-            "jobRequest":{"kind":"shell","command":command}
-        }));
+        return throttled_job_response(
+            params,
+            json!({"kind":"shell","command":command}),
+        );
     }
 
     if text.contains("!job ") {
         return malformed_tool_retry(ready);
     }
 
+    reset_job_burst(params)?;
     Ok(json!({"suppress":false}))
 }
 
@@ -745,6 +899,58 @@ mod tests {
         .unwrap();
         assert_eq!(result["suppress"], true);
         assert!(result.get("jobRequest").is_none());
+    }
+
+    #[test]
+    fn burst_throttle_allows_six_jobs_without_cooldown() {
+        let mut state = JobThrottleState::default();
+        for expected in 1..=CONTINUOUS_JOB_BURST_LIMIT {
+            assert!(!state.record_job("conversation-a"));
+            assert_eq!(state.count("conversation-a"), expected);
+        }
+    }
+
+    #[test]
+    fn burst_throttle_delays_seventh_job_and_starts_new_burst() {
+        let mut state = JobThrottleState::default();
+        for _ in 0..CONTINUOUS_JOB_BURST_LIMIT {
+            assert!(!state.record_job("conversation-a"));
+        }
+        assert!(state.record_job("conversation-a"));
+        assert_eq!(state.count("conversation-a"), 1);
+        assert!(!state.record_job("conversation-a"));
+        assert_eq!(state.count("conversation-a"), 2);
+    }
+
+    #[test]
+    fn burst_throttle_tracks_conversations_independently() {
+        let mut state = JobThrottleState::default();
+        for _ in 0..CONTINUOUS_JOB_BURST_LIMIT {
+            assert!(!state.record_job("conversation-a"));
+        }
+        assert!(!state.record_job("conversation-b"));
+        assert!(state.record_job("conversation-a"));
+        assert_eq!(state.count("conversation-a"), 1);
+        assert_eq!(state.count("conversation-b"), 1);
+    }
+
+    #[test]
+    fn burst_throttle_reset_ends_continuous_chain() {
+        let mut state = JobThrottleState::default();
+        for _ in 0..CONTINUOUS_JOB_BURST_LIMIT {
+            assert!(!state.record_job("conversation-a"));
+        }
+        state.reset("conversation-a");
+        assert_eq!(state.count("conversation-a"), 0);
+        assert!(!state.record_job("conversation-a"));
+        assert_eq!(state.count("conversation-a"), 1);
+    }
+
+    #[test]
+    fn throttle_constants_match_default_policy() {
+        assert_eq!(CONTINUOUS_JOB_BURST_LIMIT, 6);
+        assert_eq!(CONTINUOUS_JOB_COOLDOWN_SECS, 10);
+        assert_eq!(THROTTLE_STATE_FILE, ".chat2hand-throttle-state.json");
     }
 
     #[test]
