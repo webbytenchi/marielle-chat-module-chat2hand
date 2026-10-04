@@ -6,7 +6,7 @@ Repository: `webbytenchi/marielle-chat-module-chat2hand`
 
 ## Status
 
-**v0.2.0 development line.**
+**v0.2.0 release line.**
 
 Chat2Hand v0.2.0 requires **Marielle Chat v0.3.0+** and **Marielle Module API v2**.
 
@@ -129,12 +129,14 @@ Changed values preserve prior states through the host's bounded memory-history m
 
 ## Permissions
 
-v0.1.0 requests:
+v0.2.0 requests:
 
 - `messages.inspect`
 - `messages.transform`
 - `responses.intercept`
 - `provider.continue`
+- `provider.errors.inspect`
+- `turn.defer`
 - `jobs.execute`
 - `memory.read`
 - `memory.write`
@@ -168,4 +170,4 @@ dist\marielle-chat-module-chat2hand-v0.1.0.zip
 
 ## Design reference
 
-See [docs/design.md](docs/design.md) for the implemented v0.1.0 architecture and responsibility boundaries.
+See [docs/design.md](docs/design.md) for the implemented v0.2.0 architecture and responsibility boundaries.
