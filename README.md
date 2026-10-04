@@ -6,9 +6,9 @@ Repository: `webbytenchi/marielle-chat-module-chat2hand`
 
 ## Status
 
-**v0.2.0 release line.**
+**v0.2.1 release line.**
 
-Chat2Hand v0.2.0 requires **Marielle Chat v0.3.0+** and **Marielle Module API v2**.
+Chat2Hand v0.2.1 requires **Marielle Chat v0.3.0+** and **Marielle Module API v2**.
 
 Chat2Hand extends Marielle through the generic Marielle Module Host. Tool-control traffic is intercepted in the backend so the normal conversation shows the user's messages and Marielle's natural replies rather than intermediate `!job` commands or structured tool results.
 
@@ -32,7 +32,7 @@ A successful bootstrap asks Marielle to reply exactly:
 Chat2Hand module loaded!
 ```
 
-## v0.2.0 provider commands
+## v0.2.1 provider commands
 
 Tool commands execute only when the **entire provider response** is one valid single-line command.
 
@@ -114,7 +114,9 @@ I'll check that now.
 
 is **not** executed.
 
-If provider output contains malformed Chat2Hand control traffic, the module suppresses it and sends a private continuation asking the provider to retry with exactly one valid single-line `!job` command or answer naturally without a tool command. This prevents control syntax from leaking into the visible transcript while preserving strict execution semantics.
+Only responses whose trimmed text actually begins with `!job` are treated as Chat2Hand control candidates. Natural-language replies may safely mention or list `!job` commands without being intercepted.
+
+If a response that actually begins as Chat2Hand control traffic is malformed, the module suppresses it and sends a private continuation asking the provider to retry with exactly one valid single-line `!job` command or answer naturally without a tool command. This prevents malformed control syntax from leaking into the visible transcript while preserving strict execution semantics.
 
 ## Persistent memory
 
@@ -129,7 +131,7 @@ Changed values preserve prior states through the host's bounded memory-history m
 
 ## Permissions
 
-v0.2.0 requests:
+v0.2.1 requests:
 
 - `messages.inspect`
 - `messages.transform`
@@ -165,7 +167,7 @@ The build script produces:
 
 ```text
 dist\marielle-chat-module-chat2hand
-dist\marielle-chat-module-chat2hand-v0.1.0.zip
+dist\marielle-chat-module-chat2hand-v0.2.1.zip
 ```
 
 ## Design reference

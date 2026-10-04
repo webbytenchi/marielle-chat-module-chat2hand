@@ -2,6 +2,20 @@
 
 All notable changes to Chat2Hand are documented here.
 
+## `0.2.1` - 2026-10-04
+
+### Fixed
+
+- Tightened the Chat2Hand control boundary so ordinary natural-language responses that merely mention `!job` commands are no longer intercepted as malformed control traffic.
+- Multiline prose such as command lists now remains visible conversation output instead of triggering the private malformed-command retry path.
+- Genuine Chat2Hand control responses still require the trimmed provider response to begin with `!job`; malformed multiline control responses that actually begin with `!job` are still suppressed and retried privately.
+
+### Verification
+
+- Rust tests passed with **48 tests and 0 failures** after adding regression coverage for prose containing `!job`, multiline command lists, and prose followed by a command example.
+- Windows optimized release packaging completed successfully from the accepted fix.
+- Real-stack Marielle/Chat2Hand acceptance confirmed that asking Marielle to list the available `!job` commands now produces a normal natural-language answer without an unintended tool call or file creation.
+
 ## `0.2.0` - 2026-10-04
 
 ### Added

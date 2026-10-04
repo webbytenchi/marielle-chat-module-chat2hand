@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 const MODULE_ID: &str = "chat2hand";
-const MODULE_VERSION: &str = "0.2.0";
+const MODULE_VERSION: &str = "0.2.1";
 const MODULE_API_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
