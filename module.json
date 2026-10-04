@@ -14,7 +14,9 @@
     "turn.defer",
     "jobs.execute",
     "memory.read",
-    "memory.write"
+    "memory.write",
+    "files.read",
+    "files.write"
   ],
   "runtime": {
     "kind": "executable",
