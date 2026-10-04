@@ -76,6 +76,19 @@ visible conversation
 
 The Marielle host enforces a maximum of eight hidden tool iterations per user turn. Chat2Hand's bootstrap also instructs the provider to use only the calls needed, avoid equivalent retries, and stop after a small number of failed corrective attempts.
 
+Chat2Hand additionally applies a burst cooldown to continuous provider-issued `!job` traffic:
+
+- jobs 1–6 in a continuous chain dispatch without an artificial delay
+- if a seventh job is actually requested, Chat2Hand waits 10 seconds before dispatching it
+- after that cooldown, the seventh job starts a new six-job burst
+- a new visible user message resets the burst
+- a natural provider completion resets the burst
+- hidden provider continuations do not reset it
+- jobs that execute and fail still count because the throttle is applied before dispatch
+- malformed control text is not counted because it is not executed
+
+The cooldown is owned by Chat2Hand rather than Marielle core. The current defaults are six jobs and ten seconds.
+
 ## Malformed control recovery
 
 The exact-match execution rule is a safety boundary.
