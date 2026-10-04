@@ -163,12 +163,13 @@ fn load_throttle_state() -> Result<JobThrottleState, String> {
         }
     };
 
-    serde_json::from_str(&raw).map_err(|error| {
-        format!(
-            "cannot parse Chat2Hand throttle state {}: {error}",
-            path.display()
-        )
-    })
+    match serde_json::from_str(&raw) {
+        Ok(state) => Ok(state),
+        Err(_) => {
+            let _ = fs::remove_file(&path);
+            Ok(JobThrottleState::default())
+        }
+    }
 }
 
 #[cfg(not(test))]
