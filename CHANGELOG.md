@@ -2,6 +2,20 @@
 
 All notable changes to Chat2Hand are documented here.
 
+## Unreleased
+
+### Added
+
+- Per-conversation continuous `!job` burst throttling.
+- Jobs 1–6 dispatch normally; an actually requested seventh job waits 10 seconds before dispatch and begins a new six-job burst.
+- Burst reset on new visible user input and natural provider completion.
+- Failed executed jobs still count toward the burst; malformed non-executed control traffic does not.
+- Small module-owned runtime counter state so throttling survives Chat2Hand's per-hook process lifecycle without adding Chat2Hand semantics to Marielle core.
+
+### Verification
+
+- Added focused regression coverage for six-job pass-through, seventh-job cooldown boundary, post-cooldown burst reset, per-conversation isolation, and explicit chain reset.
+
 ## `0.1.0` - 2026-10-02
 
 ### Added
