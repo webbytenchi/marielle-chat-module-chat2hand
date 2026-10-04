@@ -601,6 +601,40 @@ fn multiline_tool_retry(ready: &HostReady) -> Result<Value, String> {
     }))
 }
 
+
+fn mixed_tool_retry(ready: &HostReady) -> Result<Value, String> {
+    if !has_permission(ready, "provider.continue") {
+        return Err("Chat2Hand requires provider.continue to recover mixed tool output".to_string());
+    }
+    Ok(json!({
+        "suppress":true,
+        "continuationText":"Your previous response combined natural-language prose with a standalone Chat2Hand !job command. The command was not executed. Do not expose or explain the control command. If the tool call is still needed, retry now with exactly one valid, single-line !job command and nothing else. If no tool is needed, answer naturally without any !job control line."
+    }))
+}
+
+fn has_single_raw_embedded_job_line(text: &str) -> bool {
+    let mut in_fence = false;
+    let mut raw_job_lines = 0u32;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || line.len() != line.trim_start().len() {
+            continue;
+        }
+
+        let candidate = line.trim_end();
+        if candidate == "!job" || candidate.starts_with("!job ") {
+            raw_job_lines += 1;
+        }
+    }
+
+    raw_job_lines == 1
+}
+
 fn quoted_shell_retry(ready: &HostReady) -> Result<Value, String> {
     if !has_permission(ready, "provider.continue") {
         return Err("Chat2Hand requires provider.continue to recover quoted shell output".to_string());
@@ -706,6 +740,9 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
 
     let is_control_response = text == "!job" || text.starts_with("!job ");
     if !is_control_response {
+        if has_single_raw_embedded_job_line(text) {
+            return mixed_tool_retry(ready);
+        }
         reset_job_burst(params)?;
         return Ok(json!({"suppress":false}));
     }
@@ -1305,9 +1342,35 @@ mod tests {
     }
 
     #[test]
-    fn prose_then_job_on_new_line_is_not_intercepted() {
+    fn prose_then_single_raw_job_line_is_suppressed_for_retry() {
         let result = before_response_commit(
             &json!({"text":"I'll fix that now!\n\n!job shell Get-Content 'C:\\temp\\portfolio.html'"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], true);
+        assert!(result.get("jobRequest").is_none());
+        let continuation = result["continuationText"].as_str().unwrap();
+        assert!(continuation.contains("combined natural-language prose"));
+        assert!(continuation.contains("command was not executed"));
+    }
+
+    #[test]
+    fn indented_job_example_in_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"Example:\n  !job date"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
+    }
+
+    #[test]
+    fn fenced_job_example_in_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"Example:\n```text\n!job date\n```"}),
             &ready(),
         )
         .unwrap();
@@ -1320,6 +1383,18 @@ mod tests {
     fn multiline_command_list_in_prose_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"Available commands:\n- !job date\n- !job time\n- !job file read <json>\n- !job shell <command>"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
+    }
+
+    #[test]
+    fn multiple_raw_job_lines_in_command_list_are_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"Available commands:\n!job date\n!job time"}),
             &ready(),
         )
         .unwrap();
