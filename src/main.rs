@@ -1449,12 +1449,13 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_requires_single_line_shell_file_writes() {
+    fn bootstrap_prefers_native_file_jobs_for_text_files() {
         let raw = include_str!("../bootstrap.md");
-        assert!(raw.contains("must remain physically one line"));
-        assert!(raw.contains("Do not place literal CR/LF newlines"));
-        assert!(raw.contains("[Environment]::NewLine"));
-        assert!(raw.contains("single-line-safe encoding/decoding technique"));
+        assert!(raw.contains("Prefer native `!job file ...` operations"));
+        assert!(raw.contains("one physical line"));
+        assert!(raw.contains("write` followed by ordered `append` jobs"));
+        assert!(raw.contains("Use `file read` for source inspection"));
+        assert!(raw.contains("Do not use shell to transport large source-file bodies"));
     }
 
     #[test]
