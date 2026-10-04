@@ -993,7 +993,8 @@ mod tests {
         assert!(raw.contains("Do not keep investigating once"));
         assert!(raw.contains("substantially equivalent checks"));
         assert!(raw.contains("short, purposeful sequence"));
-        assert!(raw.contains("emergency safety ceiling, not a target"));
+        assert!(raw.contains("continuous-job cooldown rather than by a fixed host iteration ceiling"));
+        assert!(raw.contains("stop naturally once the requested outcome is established"));
     }
 
     #[test]
