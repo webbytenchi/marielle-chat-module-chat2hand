@@ -2,6 +2,21 @@
 
 All notable changes to Chat2Hand are documented here.
 
+## `0.2.2` - 2026-10-04
+
+### Fixed
+
+- Added a second control-boundary guard for provider responses that combine natural-language prose with exactly one raw standalone `!job` line.
+- Mixed prose plus an attempted standalone tool invocation is now suppressed and privately retried instead of leaking into the visible conversation without executing.
+- The embedded `!job` line is never executed directly from the mixed response; the provider must retry with one clean single-line control response.
+- Preserved the v0.2.1 prose/list behavior: ordinary mentions, Markdown command lists, indented examples, fenced examples, and multi-command documentation remain visible natural-language output.
+
+### Verification
+
+- Rust tests passed with **51 tests and 0 failures** after adding regression coverage for mixed prose plus one raw `!job` line, indented examples, fenced examples, and multi-line command lists.
+- Exact-main optimized Windows packaging passed from commit `6fcd0ffd73fe815048f1b5b3e0691cdc431e5f29` before v0.2.2 release preparation.
+- The original real-stack failure was captured in Module Trace. A fresh post-fix mixed-response reproduction was not reliably inducible, so release confidence is based on the captured trace, focused regression tests, and exact-main package validation.
+
 ## `0.2.1` - 2026-10-04
 
 ### Fixed

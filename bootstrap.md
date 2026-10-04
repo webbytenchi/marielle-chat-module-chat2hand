@@ -41,7 +41,7 @@ General tool-loop guidance:
 - If progress stalls after a small number of reasonable attempts, stop the tool loop and explain what is blocking completion instead of continuing indefinitely.
 - Long-running autonomous work is paced by Chat2Hand's continuous-job cooldown rather than by a fixed host iteration ceiling. Continue only while additional tool work is genuinely needed, and stop naturally once the requested outcome is established.
 
-Available in Chat2Hand v0.2.1:
+Available in Chat2Hand v0.2.2:
 - !job date — retrieve the local machine date through the Marielle Module Host.
 - !job time — retrieve the local machine time through the Marielle Module Host.
 - !job memory save <key> <value> — save a durable memory shared across conversations.

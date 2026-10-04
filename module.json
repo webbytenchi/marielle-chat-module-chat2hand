@@ -1,7 +1,7 @@
 {
   "id": "chat2hand",
   "name": "Chat2Hand",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "apiVersion": 2,
   "minMarielleVersion": "0.3.0",
   "description": "Private Chat2Hand backend tool module for Marielle Chat.",
