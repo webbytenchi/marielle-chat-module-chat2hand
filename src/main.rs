@@ -704,7 +704,13 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         .unwrap_or("")
         .trim();
 
-    if text.contains("!job ") && (text.contains('\n') || text.contains('\r')) {
+    let is_control_response = text == "!job" || text.starts_with("!job ");
+    if !is_control_response {
+        reset_job_burst(params)?;
+        return Ok(json!({"suppress":false}));
+    }
+
+    if text.contains('\n') || text.contains('\r') {
         return multiline_tool_retry(ready);
     }
 
@@ -829,12 +835,7 @@ fn before_response_commit(params: &Value, ready: &HostReady) -> Result<Value, St
         );
     }
 
-    if text.contains("!job ") {
-        return malformed_tool_retry(ready);
-    }
-
-    reset_job_burst(params)?;
-    Ok(json!({"suppress":false}))
+    malformed_tool_retry(ready)
 }
 
 
@@ -1016,14 +1017,15 @@ mod tests {
     }
 
     #[test]
-    fn date_command_with_surrounding_prose_is_suppressed_for_retry() {
+    fn date_command_mentioned_in_prose_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"I will use !job date to check."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], true);
-        assert!(result["continuationText"].as_str().unwrap().contains("exactly one valid, single-line !job command"));
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
     }
 
     #[test]
@@ -1042,14 +1044,15 @@ mod tests {
     }
 
     #[test]
-    fn time_command_with_surrounding_prose_is_suppressed_for_retry() {
+    fn time_command_mentioned_in_prose_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"The command would be !job time."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], true);
-        assert!(result["continuationText"].is_string());
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
     }
 
     #[test]
@@ -1290,28 +1293,39 @@ mod tests {
     }
 
     #[test]
-    fn shell_command_with_surrounding_prose_is_suppressed_for_retry() {
+    fn shell_command_mentioned_in_prose_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"I will run !job shell hostname now."}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], true);
-        assert!(result["continuationText"].is_string());
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
     }
 
     #[test]
-    fn prose_then_job_on_new_line_is_suppressed_without_execution() {
+    fn prose_then_job_on_new_line_is_not_intercepted() {
         let result = before_response_commit(
             &json!({"text":"I'll fix that now!\n\n!job shell Get-Content 'C:\\temp\\portfolio.html'"}),
             &ready(),
         )
         .unwrap();
-        assert_eq!(result["suppress"], true);
+        assert_eq!(result["suppress"], false);
         assert!(result.get("jobRequest").is_none());
-        let continuation = result["continuationText"].as_str().unwrap();
-        assert!(continuation.contains("literal CR/LF newlines"));
-        assert!(continuation.contains("Retry the same intended operation now"));
+        assert!(result.get("continuationText").is_none());
+    }
+
+    #[test]
+    fn multiline_command_list_in_prose_is_not_intercepted() {
+        let result = before_response_commit(
+            &json!({"text":"Available commands:\n- !job date\n- !job time\n- !job file read <json>\n- !job shell <command>"}),
+            &ready(),
+        )
+        .unwrap();
+        assert_eq!(result["suppress"], false);
+        assert!(result.get("jobRequest").is_none());
+        assert!(result.get("continuationText").is_none());
     }
 
     #[test]
