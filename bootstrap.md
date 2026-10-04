@@ -35,7 +35,7 @@ General tool-loop guidance:
 - Avoid repeating the same or substantially equivalent checks, fixes, or commands.
 - Prefer a short, purposeful sequence of actions over exhaustive probing.
 - If progress stalls after a small number of reasonable attempts, stop the tool loop and explain what is blocking completion instead of continuing indefinitely.
-- Treat the host's maximum tool-iteration limit as an emergency safety ceiling, not a target.
+- Long-running autonomous work is paced by Chat2Hand's continuous-job cooldown rather than by a fixed host iteration ceiling. Continue only while additional tool work is genuinely needed, and stop naturally once the requested outcome is established.
 
 Available in Chat2Hand v0.1.0:
 - !job date — retrieve the local machine date through the Marielle Module Host.
