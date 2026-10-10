@@ -1269,7 +1269,7 @@ mod tests {
             ("!job time", "!job time"),
             ("!job shell echo do-not-display", "!job shell"),
             ("!job memory get preferences.shell", "!job memory get"),
-            ("!job file read {\\"path\\":\\"test.txt\\"}", "!job file read"),
+            (r#"!job file read {"path":"test.txt"}"#, "!job file read"),
         ];
 
         for (command, expected_label) in cases {
