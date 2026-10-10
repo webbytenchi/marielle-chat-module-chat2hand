@@ -6,11 +6,13 @@ Repository: `webbytenchi/marielle-chat-module-chat2hand`
 
 ## Status
 
-**v0.2.2 release line.**
+**Latest release: v0.2.2. Development target: v0.2.3.**
 
 Chat2Hand v0.2.2 requires **Marielle Chat v0.3.0+** and **Marielle Module API v2**.
 
 Chat2Hand extends Marielle through the generic Marielle Module Host. Tool-control traffic is intercepted in the backend so the normal conversation shows the user's messages and Marielle's natural replies rather than intermediate `!job` commands or structured tool results.
+
+Each emitted job request now includes a safe `traceLabel` (for example, `!job shell` or `!job file read`) for the host to display in Live Trace. Shell command contents are deliberately not copied into this label.
 
 ## Bootstrap
 

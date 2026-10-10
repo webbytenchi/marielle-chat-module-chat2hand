@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 const MODULE_ID: &str = "chat2hand";
-const MODULE_VERSION: &str = "0.2.2";
+const MODULE_VERSION: &str = "0.2.3";
 const MODULE_API_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 400_000;
@@ -436,11 +436,55 @@ fn deferred_turn(params: &Value, ready: &HostReady) -> Result<Value, String> {
     }))
 }
 
+fn job_trace_label(job_request: &Value) -> String {
+    match job_request.get("kind").and_then(Value::as_str) {
+        Some("shell") => "!job shell".to_string(),
+        Some("file") => {
+            let operation = job_request
+                .get("operation")
+                .and_then(Value::as_str);
+            match operation {
+                Some(value)
+                    if matches!(
+                        value,
+                        "exists" | "list" | "read" | "mkdir" | "write" | "append" | "patch"
+                    ) =>
+                {
+                    format!("!job file {value}")
+                }
+                _ => "!job file".to_string(),
+            }
+        }
+        Some("memory") => {
+            let operation = job_request
+                .get("operation")
+                .and_then(Value::as_str);
+            match operation {
+                Some(value) if matches!(value, "save" | "get" | "search" | "history") => {
+                    format!("!job memory {value}")
+                }
+                _ => "!job memory".to_string(),
+            }
+        }
+        Some("date") => "!job date".to_string(),
+        Some("time") => "!job time".to_string(),
+        _ => "!job".to_string(),
+    }
+}
+
+fn attach_job_trace_label(mut job_request: Value) -> Value {
+    let label = job_trace_label(&job_request);
+    if let Some(object) = job_request.as_object_mut() {
+        object.insert("traceLabel".to_string(), json!(label));
+    }
+    job_request
+}
+
 fn throttled_job_response(params: &Value, job_request: Value) -> Result<Value, String> {
     apply_job_throttle(params)?;
     Ok(json!({
         "suppress":true,
-        "jobRequest":job_request
+        "jobRequest":attach_job_trace_label(job_request)
     }))
 }
 
@@ -573,7 +617,8 @@ fn before_send(params: &Value, ready: &HostReady) -> Result<Value, String> {
         return Ok(json!({
             "jobRequest":{
                 "kind":"shell",
-                "command":discovery_command()
+                "command":discovery_command(),
+                "traceLabel":"!job shell"
             }
         }));
     }
@@ -997,6 +1042,7 @@ mod tests {
     fn chat2hand_bootstrap_requests_its_own_environment_discovery() {
         let result = before_send(&json!({"text":"!chat2hand"}), &ready()).unwrap();
         assert_eq!(result["jobRequest"]["kind"], "shell");
+        assert_eq!(result["jobRequest"]["traceLabel"], "!job shell");
         let command = result["jobRequest"]["command"].as_str().unwrap();
         assert!(!command.is_empty());
     }
@@ -1214,6 +1260,36 @@ mod tests {
         assert_eq!(result["suppress"], true);
         assert_eq!(result["jobRequest"]["kind"], "shell");
         assert_eq!(result["jobRequest"]["command"], "hostname");
+    }
+
+    #[test]
+    fn job_requests_include_safe_trace_label_metadata() {
+        let cases = [
+            ("!job date", "!job date"),
+            ("!job time", "!job time"),
+            ("!job shell echo do-not-display", "!job shell"),
+            ("!job memory get preferences.shell", "!job memory get"),
+            ("!job file read {\\"path\\":\\"test.txt\\"}", "!job file read"),
+        ];
+
+        for (command, expected_label) in cases {
+            let result =
+                before_response_commit(&json!({"text":command}), &ready()).unwrap();
+            assert_eq!(
+                result["jobRequest"]["traceLabel"],
+                expected_label,
+                "trace label for {command}"
+            );
+        }
+
+        let shell =
+            before_response_commit(&json!({"text":"!job shell echo do-not-display"}), &ready())
+                .unwrap();
+        assert_eq!(shell["jobRequest"]["traceLabel"], "!job shell");
+        assert!(!shell["jobRequest"]["traceLabel"]
+            .as_str()
+            .unwrap()
+            .contains("do-not-display"));
     }
 
     #[test]

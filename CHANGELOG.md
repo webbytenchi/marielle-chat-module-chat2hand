@@ -2,6 +2,13 @@
 
 All notable changes to Chat2Hand are documented here.
 
+## Unreleased
+
+### Added
+
+- Added safe `traceLabel` metadata to emitted job requests so the Marielle host can display Chat2Hand control categories in Live Trace (for example, `!job shell`, `!job file read`, and `!job memory search`).
+- Kept labels category-only; raw shell command contents are not included in the trace label.
+
 ## `0.2.2` - 2026-10-04
 
 ### Fixed
